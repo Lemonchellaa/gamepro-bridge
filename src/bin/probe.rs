@@ -1,5 +1,6 @@
 //! Диагностика геймпада: `probe [секунды]` — чтение, `probe rumble` — моторы,
-//! `probe xbox` — виртуальный Xbox 360, `probe e2e` — весь путь.
+//! `probe xbox` — виртуальный Xbox 360, `probe e2e` — весь путь,
+//! `probe live` — весь путь через уже запущенную программу, `probe led` — цвета и пульсация.
 use gamepro_bridge::{config::Config, ds4::*, engine::Engine, hid, usbip::VirtualPad, xpad::XState};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::XboxController::*;
@@ -9,11 +10,15 @@ fn main() -> anyhow::Result<()> {
     match arg.as_str() {
         "xbox" => return xbox(),
         "e2e" => return e2e(),
+        "live" => return live(),
         _ => {}
     }
     let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
     println!("{:?} in={} out={}", pad.link, pad.input_len, pad.output_len);
     println!("полный режим: {}", pad.enable_full_reports());
+    if arg == "led" {
+        return led(&pad);
+    }
     if arg == "rumble" {
         return rumble(&pad);
     }
@@ -111,7 +116,15 @@ fn xbox() -> anyhow::Result<()> {
         v.update(&want);
         std::thread::sleep(Duration::from_millis(40));
         let g = xinput(i).unwrap();
-        let got = XState { buttons: g.wButtons, lt: g.bLeftTrigger, rt: g.bRightTrigger, lx: g.sThumbLX, ly: g.sThumbLY, rx: g.sThumbRX, ry: g.sThumbRY };
+        let got = XState {
+            buttons: g.wButtons,
+            lt: g.bLeftTrigger,
+            rt: g.bRightTrigger,
+            lx: g.sThumbLX,
+            ly: g.sThumbLY,
+            rx: g.sThumbRX,
+            ry: g.sThumbRY,
+        };
         if got != want {
             fails += 1;
             println!("ожидалось {want:?}\nполучено  {got:?}");
@@ -139,7 +152,9 @@ fn e2e() -> anyhow::Result<()> {
     println!("XInput слот {i}, {:?}", e.status());
     let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
     let sec = Duration::from_millis(1000);
-    for (name, l, r) in [("покой", 0, 0), ("левый", 0xFFFF, 0), ("правый", 0, 0xFFFF), ("половина левого", 0x8000, 0), ("стоп", 0, 0)] {
+    for (name, l, r) in
+        [("покой", 0, 0), ("левый", 0xFFFF, 0), ("правый", 0, 0xFFFF), ("половина левого", 0x8000, 0), ("стоп", 0, 0)]
+    {
         vibrate(i, l, r);
         std::thread::sleep(Duration::from_millis(400));
         println!("{name}: дрожание {:.1}", shake(&pad, sec)?);
@@ -150,4 +165,45 @@ fn e2e() -> anyhow::Result<()> {
     std::thread::sleep(Duration::from_millis(400));
     println!("выход при включённой вибрации: дрожание {:.1}", shake(&pad, sec)?);
     Ok(())
+}
+
+/// Вибрация через уже запущенную программу.
+fn live() -> anyhow::Result<()> {
+    let Some(i) = (0..4).find(|i| xinput(*i).is_some()) else { anyhow::bail!("XInput не видит геймпад") };
+    let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
+    for (name, l, r) in [("покой", 0, 0), ("левый", 0xFFFF, 0), ("правый", 0, 0xFFFF), ("стоп", 0, 0)]
+    {
+        vibrate(i, l, r);
+        std::thread::sleep(Duration::from_millis(400));
+        println!("{name}: дрожание {:.1}", shake(&pad, Duration::from_millis(700))?);
+    }
+    Ok(())
+}
+
+/// Все цвета программы, затем пульсация, как при заряде 25 %.
+fn led(pad: &hid::Pad) -> anyhow::Result<()> {
+    let show = |rgb| pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
+    let mut c = Config::default();
+    for color in [
+        [0x22, 0xB8, 0xB0],
+        [0x4F, 0xB3, 0x5A],
+        [0xE0, 0x9A, 0x2B],
+        [0xE5, 0x53, 0x4B],
+        [0xD7, 0x65, 0xB4],
+        [0x4D, 0x8D, 0xFF],
+    ] {
+        c.color = color;
+        println!("{color:?} -> {:?}", c.led());
+        show(c.led())?;
+        std::thread::sleep(Duration::from_millis(900));
+    }
+    let (t, mut n) = (Instant::now(), 0);
+    while t.elapsed() < Duration::from_secs(6) {
+        let k = c.pulse(Some(25), false, t.elapsed().as_secs_f32());
+        show(c.led().map(|v| (v as f32 * k).round() as u8))?;
+        n += 1;
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    println!("пульсация: отправлено {n} кадров без ошибок");
+    Ok(show(c.led())?)
 }

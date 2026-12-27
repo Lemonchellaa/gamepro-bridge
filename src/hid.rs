@@ -59,7 +59,8 @@ fn candidate_paths() -> Vec<String> {
             let detail = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
             (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
             if SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, need, null_mut(), null_mut()) != 0 {
-                let chars = std::slice::from_raw_parts((detail as *const u8).add(4) as *const u16, (need as usize - 4) / 2);
+                let chars =
+                    std::slice::from_raw_parts((detail as *const u8).add(4) as *const u16, (need as usize - 4) / 2);
                 let end = chars.iter().position(|c| *c == 0).unwrap_or(chars.len());
                 let path = String::from_utf16_lossy(&chars[..end]).to_lowercase();
                 if path.contains("054c") {

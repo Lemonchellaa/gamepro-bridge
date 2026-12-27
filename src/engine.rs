@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::ds4::{build_output, parse_input, Link, Output, PadState};
+use crate::log::log;
 use crate::usbip::VirtualPad;
 use crate::{hid, hidhide};
 use std::io;
@@ -57,6 +58,10 @@ impl Engine {
         self.shared.status.lock().unwrap().clone()
     }
 
+    pub fn config(&self) -> Config {
+        self.shared.cfg.lock().unwrap().clone()
+    }
+
     pub fn set_config(&self, c: &Config) {
         *self.shared.cfg.lock().unwrap() = c.clone();
     }
@@ -99,6 +104,7 @@ impl Shared {
                 Ok(Some(pad)) => {
                     lost = None;
                     self.status.lock().unwrap().error = None;
+                    log(&format!("геймпад подключён: {:?}", pad.link));
                     self.session(Arc::new(pad));
                     let mut st = self.status.lock().unwrap();
                     *st = Status { xbox: st.xbox, ..Default::default() };
@@ -122,6 +128,10 @@ impl Shared {
         if !alive {
             *self.virt.lock().unwrap() = None;
             let r = VirtualPad::plug();
+            log(&format!(
+                "виртуальный Xbox 360: {}",
+                r.as_ref().map_or_else(|e| format!("{e:#}"), |_| "подключён".into())
+            ));
             let mut st = self.status.lock().unwrap();
             st.error = r.as_ref().err().map(|e| format!("{e:#}"));
             drop(st);
@@ -164,11 +174,17 @@ impl Shared {
                 }
                 Ok(n) => {
                     if let Some(s) = parse_input(pad.link, &buf[..n]) {
+                        if fresh.elapsed() > STALE {
+                            log(&format!("пауза связи {} мс", fresh.elapsed().as_millis()));
+                        }
                         fresh = Instant::now();
                         self.apply(s, pad.link);
                     }
                 }
-                Err(_) => break,
+                Err(e) => {
+                    log(&format!("связь с геймпадом потеряна: {e}"));
+                    break;
+                }
             }
         }
         self.apply(PadState::default(), pad.link);
@@ -193,7 +209,7 @@ impl Shared {
         }
     }
 
-    fn wanted_output(&self) -> Output {
+    fn wanted_output(&self, t: f32) -> Output {
         let r = self.virt.lock().unwrap().as_ref().map(VirtualPad::rumble).unwrap_or_default();
         let live = r.at.is_some_and(|t| t.elapsed() < RUMBLE_TIMEOUT);
         let (mut big, mut small) = if live { (r.big, r.small) } else { (0, 0) };
@@ -202,16 +218,25 @@ impl Shared {
             Some((Motor::Right, t)) if Instant::now() < t => (big, small) = (0, 255),
             _ => {}
         }
+        let pad = self.status.lock().unwrap().state;
         let c = self.cfg.lock().unwrap();
-        Output { big: c.motor(big), small: c.motor(small), rgb: c.color }
+        let glow = c.pulse(pad.battery, pad.charging, t);
+        let rgb = c.led().map(|v| (v as f32 * glow).round() as u8);
+        Output { big: c.motor(big), small: c.motor(small), rgb }
     }
 
     fn output_loop(&self, pad: &hid::Pad, done: &AtomicBool) {
         let mut sent: Option<(Output, Instant)> = None;
+        let start = Instant::now();
         while !done.load(Ordering::Relaxed) {
-            let o = self.wanted_output();
+            let o = self.wanted_output(start.elapsed().as_secs_f32());
             // Работающие моторы напоминаем раз в секунду: DS4 сам гасит долгую вибрацию.
-            let due = sent.is_none_or(|(p, t)| p != o || ((o.big | o.small) != 0 && t.elapsed().as_millis() > 1000));
+            // Вибрация уходит сразу, а смена цвета не чаще 25 раз в секунду: Bluetooth нужен кнопкам.
+            let due = sent.is_none_or(|(p, t)| {
+                let age = t.elapsed().as_millis();
+                let motors = (p.big, p.small) != (o.big, o.small);
+                motors || (p.rgb != o.rgb && age >= 40) || ((o.big | o.small) != 0 && age > 1000)
+            });
             if due {
                 if pad.write(&build_output(pad.link, o)).is_ok() {
                     sent = Some((o, Instant::now()));
@@ -222,7 +247,7 @@ impl Shared {
             }
             std::thread::sleep(Duration::from_millis(8));
         }
-        let rgb = self.cfg.lock().unwrap().color;
+        let rgb = self.cfg.lock().unwrap().led();
         let _ = pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
     }
 }

@@ -1,0 +1,105 @@
+//! Один экземпляр, показ окна, автозапуск.
+
+use std::ptr::null;
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0};
+use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+pub const TRAY_ARG: &str = "--tray";
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_NAME: &str = "GameProBridge";
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+/// Общее для всех экземпляров событие «показать окно».
+pub struct ShowEvent(HANDLE);
+unsafe impl Send for ShowEvent {}
+
+impl ShowEvent {
+    pub fn wait(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0, INFINITE) == WAIT_OBJECT_0 }
+    }
+}
+
+fn show_event() -> (HANDLE, bool) {
+    unsafe {
+        let h = CreateEventW(null(), 0, 0, wide("Local\\GameProBridge.Show").as_ptr());
+        (h, GetLastError() == ERROR_ALREADY_EXISTS)
+    }
+}
+
+/// `None` — программа уже запущена, её попросили показать окно.
+pub fn first_instance() -> Option<ShowEvent> {
+    let (h, exists) = show_event();
+    if exists {
+        unsafe {
+            AllowSetForegroundWindow(ASFW_ANY);
+            SetEvent(h);
+        }
+        return None;
+    }
+    Some(ShowEvent(h))
+}
+
+pub fn request_show() {
+    let (h, _) = show_event();
+    unsafe {
+        SetEvent(h);
+        CloseHandle(h);
+    }
+}
+
+fn find() -> HWND {
+    // Класс окон winit: не спутать с чужим окном с тем же заголовком.
+    unsafe { FindWindowW(wide("Window Class").as_ptr(), wide(crate::TITLE).as_ptr()) }
+}
+
+/// Выводит открытое окно вперёд; `false`, если окна сейчас нет.
+pub fn reveal() -> bool {
+    let h = find();
+    if h.is_null() {
+        return false;
+    }
+    unsafe {
+        if IsIconic(h) != 0 {
+            ShowWindow(h, SW_RESTORE);
+        }
+        SetForegroundWindow(h);
+    }
+    true
+}
+
+pub fn autostart() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME)).is_ok()
+}
+
+pub fn set_autostart(on: bool) -> std::io::Result<()> {
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
+    if on {
+        let exe = std::env::current_exe()?;
+        key.set_value(RUN_NAME, &format!("\"{}\" {TRAY_ARG}", exe.display()))
+    } else {
+        key.delete_value(RUN_NAME)
+    }
+}
+
+/// winit уничтожает окно сообщением самому себе, поэтому после выхода из eframe
+/// очередь нужно дочитать, иначе на экране останется неживое окно.
+pub fn finish_close() {
+    unsafe {
+        let mut m: MSG = std::mem::zeroed();
+        for _ in 0..100 {
+            while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            if find().is_null() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}

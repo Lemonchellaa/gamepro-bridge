@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+const LOW_BATTERY: u8 = 30;
+/// Период пульсации, секунды.
+const PULSE_PERIOD: f32 = 2.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     A,
@@ -113,12 +117,21 @@ pub struct Config {
     /// Мёртвая зона стиков, 0–30 %.
     pub deadzone: u8,
     pub color: [u8; 3],
+    /// Пульсация подсветки при заряде до 30 %.
+    pub low_battery_pulse: bool,
     pub close_to_tray: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { remap: BTreeMap::new(), vibration: 100, deadzone: 5, color: [0x4D, 0x8D, 0xFF], close_to_tray: true }
+        Self {
+            remap: BTreeMap::new(),
+            vibration: 100,
+            deadzone: 5,
+            color: [0x4D, 0x8D, 0xFF],
+            low_battery_pulse: true,
+            close_to_tray: true,
+        }
     }
 }
 
@@ -155,6 +168,28 @@ impl Config {
         } else {
             self.remap.insert(b, t);
         }
+    }
+
+    /// Цвет для светодиода: экранные оттенки на нём выглядят белёсыми, поэтому
+    /// убираем примесь белого, берём полную яркость и усиливаем разницу каналов.
+    pub fn led(&self) -> [u8; 3] {
+        let (lo, hi) = (*self.color.iter().min().unwrap(), *self.color.iter().max().unwrap());
+        if lo == hi {
+            return self.color;
+        }
+        self.color.map(|c| {
+            let v = (c - lo) as f32 / (hi - lo) as f32;
+            (v * v * 255.0).round() as u8
+        })
+    }
+
+    /// Яркость подсветки 0–1 в момент `t` (в секундах): обычно 1, при низком заряде плавно дышит.
+    pub fn pulse(&self, battery: Option<u8>, charging: bool, t: f32) -> f32 {
+        if !self.low_battery_pulse || charging || battery.is_none_or(|b| b > LOW_BATTERY) {
+            return 1.0;
+        }
+        let wave = 0.5 + 0.5 * (t * std::f32::consts::TAU / PULSE_PERIOD).cos();
+        0.04 + 0.96 * wave * wave
     }
 
     pub fn motor(&self, v: u8) -> u8 {
@@ -228,6 +263,26 @@ mod tests {
         }
         assert_eq!(stick(140, 128, 10), (0, 0));
         assert!(stick(145, 128, 10).0 > 0);
+    }
+
+    #[test]
+    fn led_color_is_saturated() {
+        let led = |color| Config { color, ..Default::default() }.led();
+        assert_eq!(led([0x4D, 0x8D, 0xFF]), [0, 33, 255]);
+        assert_eq!(led([0xE5, 0x53, 0x4B]), [255, 1, 0]);
+        assert_eq!(led([255, 255, 255]), [255, 255, 255]);
+    }
+
+    #[test]
+    fn pulses_only_on_low_battery() {
+        let mut c = Config::default();
+        assert!(c.pulse(Some(30), false, 1.0) < 0.05);
+        assert_eq!(c.pulse(Some(25), false, 2.0), 1.0);
+        for (b, charging) in [(Some(31), false), (Some(25), true), (None, false)] {
+            assert_eq!(c.pulse(b, charging, 1.0), 1.0);
+        }
+        c.low_battery_pulse = false;
+        assert_eq!(c.pulse(Some(5), false, 1.0), 1.0);
     }
 
     #[test]

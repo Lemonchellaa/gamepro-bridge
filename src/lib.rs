@@ -3,6 +3,7 @@ pub mod ds4;
 pub mod engine;
 pub mod hid;
 pub mod hidhide;
+pub mod log;
 pub mod run;
 pub mod usbip;
 pub mod xpad;
