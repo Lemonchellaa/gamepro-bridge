@@ -1,0 +1,231 @@
+//! Протокол DualShock 4: разбор входных отчётов и сборка выходных.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Usb,
+    Bluetooth,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Btn {
+    Cross,
+    Circle,
+    Square,
+    Triangle,
+    Up,
+    Down,
+    Left,
+    Right,
+    L1,
+    R1,
+    L2,
+    R2,
+    L3,
+    R3,
+    Share,
+    Options,
+    Ps,
+    Touch,
+}
+
+impl Btn {
+    pub const ALL: [Btn; 18] = [
+        Btn::Cross,
+        Btn::Circle,
+        Btn::Square,
+        Btn::Triangle,
+        Btn::Up,
+        Btn::Down,
+        Btn::Left,
+        Btn::Right,
+        Btn::L1,
+        Btn::R1,
+        Btn::L2,
+        Btn::R2,
+        Btn::L3,
+        Btn::R3,
+        Btn::Share,
+        Btn::Options,
+        Btn::Ps,
+        Btn::Touch,
+    ];
+    fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
+
+/// Стики: 0 — влево/вверх, 128 — центр, 255 — вправо/вниз.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadState {
+    pub lx: u8,
+    pub ly: u8,
+    pub rx: u8,
+    pub ry: u8,
+    pub l2: u8,
+    pub r2: u8,
+    pub(crate) buttons: u32,
+    /// Заряд в процентах; короткий отчёт Bluetooth его не содержит.
+    pub battery: Option<u8>,
+    pub charging: bool,
+}
+
+impl Default for PadState {
+    fn default() -> Self {
+        Self { lx: 128, ly: 128, rx: 128, ry: 128, l2: 0, r2: 0, buttons: 0, battery: None, charging: false }
+    }
+}
+
+impl PadState {
+    pub fn set(&mut self, b: Btn, on: bool) {
+        if on {
+            self.buttons |= b.bit()
+        } else {
+            self.buttons &= !b.bit()
+        }
+    }
+
+    /// Сила нажатия: у курков аналоговая, у остальных кнопок 0 или 255.
+    pub fn value(&self, b: Btn) -> u8 {
+        match b {
+            Btn::L2 => self.l2,
+            Btn::R2 => self.r2,
+            _ if self.buttons & b.bit() != 0 => 255,
+            _ => 0,
+        }
+    }
+}
+
+pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
+    let (d, full) = match (link, *r.first()?) {
+        (Link::Usb, 0x01) => (r.get(1..)?, true),
+        (Link::Bluetooth, 0x01) => (r.get(1..)?, false),
+        (Link::Bluetooth, 0x11..=0x19) => (r.get(3..)?, true),
+        _ => return None,
+    };
+    if d.len() < if full { 30 } else { 9 } {
+        return None;
+    }
+    let mut s = PadState { lx: d[0], ly: d[1], rx: d[2], ry: d[3], l2: d[7], r2: d[8], ..Default::default() };
+    let hat = d[4] & 0x0F;
+    s.set(Btn::Up, matches!(hat, 7 | 0 | 1));
+    s.set(Btn::Right, matches!(hat, 1..=3));
+    s.set(Btn::Down, matches!(hat, 3..=5));
+    s.set(Btn::Left, matches!(hat, 5..=7));
+    for (byte, mask, b) in [
+        (4, 0x10, Btn::Square),
+        (4, 0x20, Btn::Cross),
+        (4, 0x40, Btn::Circle),
+        (4, 0x80, Btn::Triangle),
+        (5, 0x01, Btn::L1),
+        (5, 0x02, Btn::R1),
+        (5, 0x10, Btn::Share),
+        (5, 0x20, Btn::Options),
+        (5, 0x40, Btn::L3),
+        (5, 0x80, Btn::R3),
+        (6, 0x01, Btn::Ps),
+        (6, 0x02, Btn::Touch),
+    ] {
+        s.set(b, d[byte] & mask != 0);
+    }
+    if full {
+        let level = d[29] & 0x0F;
+        s.charging = d[29] & 0x10 != 0;
+        s.battery = Some(if level >= 10 { 100 } else { level * 10 + 5 });
+    }
+    Some(s)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Output {
+    /// Большой (левый, низкочастотный) мотор.
+    pub big: u8,
+    /// Малый (правый, высокочастотный) мотор.
+    pub small: u8,
+    pub rgb: [u8; 3],
+}
+
+pub fn build_output(link: Link, o: Output) -> Vec<u8> {
+    let body = [0x07, 0, 0, o.small, o.big, o.rgb[0], o.rgb[1], o.rgb[2], 0, 0];
+    match link {
+        Link::Usb => {
+            let mut r = vec![0u8; 32];
+            r[0] = 0x05;
+            r[1..11].copy_from_slice(&body);
+            r
+        }
+        Link::Bluetooth => {
+            let mut r = vec![0u8; 78];
+            r[0] = 0x11;
+            r[1] = 0xC0; // HID + CRC32
+            r[3..13].copy_from_slice(&body);
+            let crc = crc32(0xA2, &r[..74]);
+            r[74..].copy_from_slice(&crc.to_le_bytes());
+            r
+        }
+    }
+}
+
+/// CRC-32 с байтом заголовка Bluetooth HID перед данными.
+pub fn crc32(header: u8, data: &[u8]) -> u32 {
+    !std::iter::once(&header).chain(data).fold(!0u32, |mut c, b| {
+        c ^= *b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+        }
+        c
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crc_matches_reference() {
+        assert_eq!(crc32(b'1', b"23456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn parses_full_bluetooth_report() {
+        let mut r = vec![0u8; 78];
+        r[0] = 0x11;
+        r[3..12].copy_from_slice(&[0, 255, 128, 127, 0x21, 0x41, 0x03, 10, 200]);
+        r[32] = 0x17;
+        let s = parse_input(Link::Bluetooth, &r).unwrap();
+        assert_eq!((s.lx, s.ly, s.rx, s.ry, s.l2, s.r2), (0, 255, 128, 127, 10, 200));
+        for b in [Btn::Up, Btn::Right, Btn::Cross, Btn::L1, Btn::L3, Btn::Ps, Btn::Touch] {
+            assert_eq!(s.value(b), 255, "{b:?}");
+        }
+        for b in [Btn::Down, Btn::Left, Btn::Circle, Btn::R1, Btn::Share] {
+            assert_eq!(s.value(b), 0, "{b:?}");
+        }
+        assert_eq!((s.battery, s.charging), (Some(75), true));
+    }
+
+    #[test]
+    fn parses_short_bluetooth_report() {
+        let s = parse_input(Link::Bluetooth, &[1, 128, 128, 128, 128, 0x88, 0, 0, 0, 0]).unwrap();
+        assert_eq!(s.value(Btn::Triangle), 255);
+        assert_eq!(s.value(Btn::Up), 0);
+        assert_eq!(s.battery, None);
+    }
+
+    #[test]
+    fn rejects_truncated_and_unknown() {
+        assert!(parse_input(Link::Bluetooth, &[]).is_none());
+        assert!(parse_input(Link::Bluetooth, &[0x11, 0, 0, 1]).is_none());
+        assert!(parse_input(Link::Usb, &[0x42; 64]).is_none());
+    }
+
+    #[test]
+    fn output_places_motors_and_crc() {
+        let o = Output { big: 200, small: 50, rgb: [1, 2, 3] };
+        let u = build_output(Link::Usb, o);
+        assert_eq!((u.len(), u[0], u[4], u[5], &u[6..9]), (32, 5, 50, 200, &[1u8, 2, 3][..]));
+        let b = build_output(Link::Bluetooth, o);
+        assert_eq!((b.len(), b[0], b[6], b[7], &b[8..11]), (78, 0x11, 50, 200, &[1u8, 2, 3][..]));
+        assert_eq!(b[74..], crc32(0xA2, &b[..74]).to_le_bytes());
+    }
+}

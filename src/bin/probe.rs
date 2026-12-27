@@ -1,0 +1,153 @@
+//! Диагностика геймпада: `probe [секунды]` — чтение, `probe rumble` — моторы,
+//! `probe xbox` — виртуальный Xbox 360, `probe e2e` — весь путь.
+use gamepro_bridge::{config::Config, ds4::*, engine::Engine, hid, usbip::VirtualPad, xpad::XState};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::UI::Input::XboxController::*;
+
+fn main() -> anyhow::Result<()> {
+    let arg = std::env::args().nth(1).unwrap_or_default();
+    match arg.as_str() {
+        "xbox" => return xbox(),
+        "e2e" => return e2e(),
+        _ => {}
+    }
+    let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
+    println!("{:?} in={} out={}", pad.link, pad.input_len, pad.output_len);
+    println!("полный режим: {}", pad.enable_full_reports());
+    if arg == "rumble" {
+        return rumble(&pad);
+    }
+    let run = Duration::from_secs(arg.parse().unwrap_or(3));
+    let (t, mut n, mut bad, mut last, mut gap) = (Instant::now(), 0u32, 0u32, None, Duration::ZERO);
+    let mut buf = vec![0u8; pad.input_len.max(78)];
+    let mut prev = Instant::now();
+    while t.elapsed() < run {
+        let len = pad.read(&mut buf, Duration::from_millis(500))?;
+        if len == 0 {
+            println!("нет данных 500 мс");
+            continue;
+        }
+        gap = gap.max(prev.elapsed());
+        prev = Instant::now();
+        if buf[0] == 0x11 && crc32(0xA1, &buf[..74]).to_le_bytes() != buf[74..78] {
+            bad += 1;
+        }
+        n += 1;
+        let s = parse_input(pad.link, &buf[..len]);
+        let pressed = s.map(|s| Btn::ALL.into_iter().filter(|b| s.value(*b) > 0).collect::<Vec<_>>());
+        if pressed != last {
+            println!("{:?} {s:?} {pressed:?}", t.elapsed());
+            last = pressed;
+        }
+    }
+    println!("отчётов={n} id={:#x} ошибок CRC={bad} макс. пауза={gap:?}", buf[0]);
+    Ok(())
+}
+
+/// Дрожание корпуса по акселерометру: средний модуль разницы соседних отсчётов.
+fn shake(pad: &hid::Pad, time: Duration) -> anyhow::Result<f64> {
+    let (t, mut prev, mut sum, mut n) = (Instant::now(), None::<[i32; 3]>, 0f64, 0u32);
+    let mut buf = vec![0u8; pad.input_len.max(78)];
+    let off = if pad.link == Link::Usb { 1 } else { 3 } + 18;
+    while t.elapsed() < time {
+        if pad.read(&mut buf, Duration::from_millis(200))? == 0 || (pad.link == Link::Bluetooth && buf[0] != 0x11) {
+            continue;
+        }
+        let a = [0, 2, 4].map(|i| i16::from_le_bytes([buf[off + i], buf[off + i + 1]]) as i32);
+        if let Some(p) = prev {
+            sum += (0..3).map(|i| (a[i] - p[i]).abs() as f64).sum::<f64>();
+            n += 1;
+        }
+        prev = Some(a);
+    }
+    Ok(sum / n.max(1) as f64)
+}
+
+fn rumble(pad: &hid::Pad) -> anyhow::Result<()> {
+    let sec = Duration::from_millis(1000);
+    shake(pad, Duration::from_millis(300))?;
+    println!("покой: {:.1}", shake(pad, sec)?);
+    for (name, big, small) in [("левый", 255, 0), ("правый", 0, 255), ("стоп", 0, 0)] {
+        let r = build_output(pad.link, Output { big, small, rgb: [0, 0, 255] });
+        let res = pad.write(&r);
+        std::thread::sleep(Duration::from_millis(300));
+        println!("{name}: запись {res:?}, дрожание {:.1}", shake(pad, sec)?);
+    }
+    Ok(())
+}
+
+/// Ждёт геймпад XInput и возвращает номер слота, которого не было в `before`.
+fn xinput_slot(before: [bool; 4]) -> anyhow::Result<u32> {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(15) {
+        if let Some(i) = (0..4).find(|i| !before[*i as usize] && xinput(*i).is_some()) {
+            return Ok(i);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    anyhow::bail!("XInput не увидел геймпад")
+}
+
+fn xinput(i: u32) -> Option<XINPUT_GAMEPAD> {
+    unsafe {
+        let mut s: XINPUT_STATE = std::mem::zeroed();
+        (XInputGetState(i, &mut s) == 0).then_some(s.Gamepad)
+    }
+}
+
+fn vibrate(i: u32, left: u16, right: u16) -> u32 {
+    unsafe { XInputSetState(i, &XINPUT_VIBRATION { wLeftMotorSpeed: left, wRightMotorSpeed: right }) }
+}
+
+/// Виртуальный Xbox 360 без настоящего геймпада: кнопки и вибрация через XInput.
+fn xbox() -> anyhow::Result<()> {
+    let before = [0, 1, 2, 3].map(|i| xinput(i).is_some());
+    let v = VirtualPad::plug()?;
+    let i = xinput_slot(before)?;
+    println!("XInput слот {i}");
+    let mut fails = 0;
+    for bit in (0..16).filter(|b| *b != 10 && *b != 11) {
+        let want = XState { buttons: 1 << bit, lt: 10 + bit, rt: 200, lx: -32767, ly: 32767, rx: 1234, ry: -5 };
+        v.update(&want);
+        std::thread::sleep(Duration::from_millis(40));
+        let g = xinput(i).unwrap();
+        let got = XState { buttons: g.wButtons, lt: g.bLeftTrigger, rt: g.bRightTrigger, lx: g.sThumbLX, ly: g.sThumbLY, rx: g.sThumbRX, ry: g.sThumbRY };
+        if got != want {
+            fails += 1;
+            println!("ожидалось {want:?}\nполучено  {got:?}");
+        }
+    }
+    for (l, r) in [(0xFFFF, 0), (0, 0x8000), (0, 0)] {
+        let code = vibrate(i, l, r);
+        std::thread::sleep(Duration::from_millis(100));
+        let g = v.rumble();
+        println!("вибрация {l:#x}/{r:#x}: код {code}, пришло {}/{}", g.big, g.small);
+        fails += (g.big != (l >> 8) as u8 || g.small != (r >> 8) as u8) as i32;
+    }
+    drop(v);
+    std::thread::sleep(Duration::from_secs(1));
+    println!("после отключения слот занят: {}", xinput(i).is_some());
+    println!("ошибок: {fails}");
+    Ok(())
+}
+
+/// Весь путь: игра (XInput) → виртуальный Xbox → моторы геймпада → акселерометр.
+fn e2e() -> anyhow::Result<()> {
+    let before = [0, 1, 2, 3].map(|i| xinput(i).is_some());
+    let mut e = Engine::start(Config::default());
+    let i = xinput_slot(before)?;
+    println!("XInput слот {i}, {:?}", e.status());
+    let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
+    let sec = Duration::from_millis(1000);
+    for (name, l, r) in [("покой", 0, 0), ("левый", 0xFFFF, 0), ("правый", 0, 0xFFFF), ("половина левого", 0x8000, 0), ("стоп", 0, 0)] {
+        vibrate(i, l, r);
+        std::thread::sleep(Duration::from_millis(400));
+        println!("{name}: дрожание {:.1}", shake(&pad, sec)?);
+    }
+    vibrate(i, 0xFFFF, 0xFFFF);
+    std::thread::sleep(Duration::from_millis(300));
+    e.stop();
+    std::thread::sleep(Duration::from_millis(400));
+    println!("выход при включённой вибрации: дрожание {:.1}", shake(&pad, sec)?);
+    Ok(())
+}

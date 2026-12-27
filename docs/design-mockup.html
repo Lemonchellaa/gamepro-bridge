@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GamePro Bridge: макет окна</title>
+<style>
+:root{--acc:#4d8dff;--bg:#1c2027;--panel:#252a33;--line:#363d49;--ink:#e8ebf0;--dim:#9aa4b3;--pad:#2e3440;--key:#404857}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#aeb6c1;color:var(--ink);font:15px/1.4 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px}
+.win{width:100%;max-width:940px;background:var(--bg);border-radius:9px;overflow:hidden;box-shadow:0 18px 50px #2b334066}
+.title{display:flex;justify-content:space-between;padding:9px 14px;color:var(--dim);font-size:13px}
+.title span:last-child{letter-spacing:12px;margin-right:-8px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 300px}
+.left{padding:10px 24px 22px}
+.route{display:flex;align-items:center;gap:14px}
+.route b{font-size:22px;font-weight:600;display:block;line-height:1.2}
+.route small{color:var(--dim);font-size:13px}
+.wire{flex:1;height:3px;border-radius:2px;background:var(--acc)}
+.off .wire{background:repeating-linear-gradient(90deg,var(--line) 0 8px,transparent 8px 14px)}
+.right-end{text-align:right}
+svg{display:block;width:100%;height:auto;margin-top:12px}
+.body{fill:var(--pad);stroke:var(--line);stroke-width:1.5}
+.k{cursor:pointer}
+.k .s{fill:var(--key);stroke:transparent;stroke-width:2.5}
+.k:hover .s{fill:#4d5769}
+.k.down .s{fill:var(--acc)}
+.k.sel .s{stroke:var(--ink)}
+.k:focus{outline:none}.k:focus-visible .s{stroke:var(--ink)}
+.k text{fill:var(--ink);font-size:13px;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+.bar{fill:var(--acc)}
+.motor{fill:none;stroke:var(--line);stroke-width:2}
+.motor.on{stroke:var(--acc);stroke-width:6;animation:bz .07s infinite alternate}
+@keyframes bz{from{transform:translateX(-1.5px)}to{transform:translateX(1.5px)}}
+.off svg{opacity:.4}
+.map{display:flex;align-items:center;gap:12px;min-height:40px;margin-top:8px}
+.map .hint{color:var(--dim);font-size:13px;margin-left:auto}
+select,button{font:inherit;color:var(--ink);background:var(--key);border:0;border-radius:5px;padding:7px 12px;cursor:pointer}
+button:hover{background:#4d5769}
+:is(select,button,input):focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.side{background:var(--panel);padding:16px 20px 20px;display:flex;flex-direction:column;gap:18px}
+h2{font-size:15px;font-weight:600;margin:0 0 8px;display:flex;justify-content:space-between}
+h2 output{color:var(--dim);font-weight:400;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);margin:0 0 9px}
+.row{display:flex;gap:8px}.row button{flex:1;padding:7px 4px;font-size:14px}
+.sw{display:flex;gap:9px}
+.sw button{width:30px;height:30px;padding:0;border-radius:50%;background:var(--c)}
+.sw button[aria-pressed=true]{box-shadow:0 0 0 3px var(--panel),0 0 0 5px var(--ink)}
+label{display:flex;gap:9px;align-items:center;padding:3px 0;cursor:pointer}
+input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px;margin:0}
+.demo{color:#2b3340;font-size:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+@media(max-width:720px){.main{grid-template-columns:1fr}.left{padding:8px 14px 16px}.map{flex-wrap:wrap}.map .hint{margin:0}.route b{font-size:18px}}
+@media(prefers-reduced-motion:reduce){.motor.on{animation:none}}
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <div class="title"><span>GamePro Bridge</span><span aria-hidden="true">–□×</span></div>
+  <div class="main">
+    <div class="left">
+      <div class="route">
+        <div><b>GPS13B</b><small id="st1">Bluetooth, заряд 75%</small></div>
+        <div class="wire"></div>
+        <div class="right-end"><b>Xbox 360</b><small id="st2">Игры видят геймпад</small></div>
+      </div>
+      <svg viewBox="0 0 520 318" role="group" aria-label="Схема геймпада">
+        <g id="shoulders"></g>
+        <path class="body" d="M120 60C150 48 190 50 205 56L315 56C330 50 370 48 400 60C440 72 462 150 476 230C484 282 462 306 436 300C412 294 396 262 380 234C372 224 360 222 345 222L175 222C160 222 148 224 140 234C124 262 108 294 84 300C58 306 36 282 44 230C58 150 80 72 120 60Z"/>
+        <circle class="motor" id="mb" cx="82" cy="246" r="23"/><circle class="motor" id="ms" cx="438" cy="246" r="15"/>
+        <g id="keys"></g>
+        <rect class="bar" x="212" y="60" width="96" height="4" rx="2"/>
+      </svg>
+      <div class="map"><span id="src">Крестик</span><span aria-hidden="true">→</span>
+        <select id="dst" aria-label="Кнопка Xbox"></select>
+        <span class="hint">Нажмите кнопку на схеме, чтобы переназначить</span></div>
+    </div>
+    <div class="side">
+      <section><h2>Вибрация <output id="vo">100%</output></h2>
+        <input type="range" id="v" min="0" max="150" value="100" aria-label="Сила вибрации">
+        <div class="row"><button data-m="mb">Левый мотор</button><button data-m="ms">Правый мотор</button></div></section>
+      <section><h2>Мёртвая зона стиков <output id="zo">5%</output></h2>
+        <input type="range" id="z" min="0" max="30" value="5" aria-label="Мёртвая зона"></section>
+      <section><h2>Подсветка</h2><div class="sw" id="sw"></div></section>
+      <section><h2>Запуск</h2>
+        <label><input type="checkbox" checked> Вместе с Windows</label>
+        <label><input type="checkbox" checked> Сворачивать в трей при закрытии</label></section>
+      <button id="reset">Сбросить настройки</button>
+    </div>
+  </div>
+</div>
+<div class="demo">Показать в макете: <button id="conn">Геймпад отключён</button></div>
+<script>
+const $=i=>document.getElementById(i), X=['A','B','X','Y','LB','RB','LT','RT','L3','R3','Back','Start','Guide','Вверх','Вниз','Влево','Вправо','Не назначена'];
+const c=(x,y,r)=>`<circle class="s" cx="${x}" cy="${y}" r="${r}"/>`, q=(x,y,w,h,r)=>`<rect class="s" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>`, t=(x,y,s)=>`<text x="${x}" y="${y}">${s}</text>`;
+const K=[
+['L2','LT',q(100,4,74,20,6)+t(137,14,'L2'),1],['R2','RT',q(346,4,74,20,6)+t(383,14,'R2'),1],
+['L1','LB',q(100,29,74,20,6)+t(137,39,'L1'),1],['R1','RB',q(346,29,74,20,6)+t(383,39,'R1'),1],
+['Крестовина вверх','Вверх',q(122,86,20,26,4)],['Крестовина вниз','Вниз',q(122,134,20,26,4)],['Крестовина влево','Влево',q(95,113,26,20,4)],['Крестовина вправо','Вправо',q(143,113,26,20,4)],
+['Треугольник','Y',c(388,94,14)+t(388,94,'△')],['Крестик','A',c(388,152,14)+t(388,152,'✕')],['Квадрат','X',c(359,123,14)+t(359,123,'□')],['Круг','B',c(417,123,14)+t(417,123,'○')],
+['Тачпад','Не назначена',q(208,68,104,66,7)],['Share','Back',q(186,74,9,22,4.5)],['Options','Start',q(325,74,9,22,4.5)],
+['Левый стик','L3',c(196,184,29)+'<circle cx="196" cy="184" r="19" fill="#2e3440"/>'],['Правый стик','R3',c(324,184,29)+'<circle cx="324" cy="184" r="19" fill="#2e3440"/>'],
+['PS','Guide',c(260,186,11)+t(260,186,'PS').replace('<text','<text style="font-size:10px"')]];
+const def=K.map(k=>k[1]); let cur;
+$('dst').innerHTML=X.map(x=>`<option>${x}</option>`).join('');
+K.forEach((k,i)=>{const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','k');g.setAttribute('tabindex',0);g.setAttribute('role','button');g.setAttribute('aria-label',k[0]);g.innerHTML=k[2];
+g.onclick=()=>pick(i);g.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();pick(i)}};k.g=g;$(k[3]?'shoulders':'keys').append(g)});
+function pick(i){K.forEach((k,j)=>k.g.classList.toggle('sel',i==j));cur=i;$('src').textContent=K[i][0];$('dst').value=K[i][1]}
+$('dst').onchange=e=>K[cur][1]=e.target.value;
+K[2].g.classList.add('down');pick(9);
+$('v').oninput=e=>$('vo').textContent=e.target.value+'%';$('z').oninput=e=>$('zo').textContent=e.target.value+'%';
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{const m=$(b.dataset.m);m.classList.add('on');setTimeout(()=>m.classList.remove('on'),900)});
+[['Синий','#4d8dff'],['Бирюзовый','#22b8b0'],['Зелёный','#4fb35a'],['Янтарный','#e09a2b'],['Красный','#e5534b'],['Розовый','#d765b4']].forEach(([n,h],i)=>{const b=document.createElement('button');b.style.setProperty('--c',h);b.ariaLabel=n;b.title=n;b.ariaPressed=!i;
+b.onclick=()=>{document.documentElement.style.setProperty('--acc',h);[...$('sw').children].forEach(x=>x.ariaPressed=x==b)};$('sw').append(b)});
+$('reset').onclick=()=>{K.forEach((k,i)=>k[1]=def[i]);pick(9);$('v').value=100;$('z').value=5;$('v').oninput({target:$('v')});$('z').oninput({target:$('z')});$('sw').children[0].click()};
+$('conn').onclick=e=>{const o=$('win').classList.toggle('off');$('st1').textContent=o?'Нажмите PS, чтобы подключить':'Bluetooth, заряд 75%';$('st2').textContent=o?'Ждёт геймпад':'Игры видят геймпад';K[2].g.classList.toggle('down',!o);e.target.textContent=o?'Геймпад подключён':'Геймпад отключён'};
+</script>
+</body>
+</html>
