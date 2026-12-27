@@ -1,6 +1,7 @@
 //! Диагностика геймпада: `probe [секунды]` — чтение, `probe rumble` — моторы,
 //! `probe xbox` — виртуальный Xbox 360, `probe e2e` — весь путь,
 //! `probe live` — весь путь через уже запущенную программу, `probe led` — цвета и пульсация.
+//! `probe watch` — наблюдение за геймпадом во время игры, печатает только события.
 use gamepro_bridge::{config::Config, ds4::*, engine::Engine, hid, usbip::VirtualPad, xpad::XState};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::XboxController::*;
@@ -11,6 +12,7 @@ fn main() -> anyhow::Result<()> {
         "xbox" => return xbox(),
         "e2e" => return e2e(),
         "live" => return live(),
+        "watch" => return watch(),
         _ => {}
     }
     let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
@@ -206,4 +208,97 @@ fn led(pad: &hid::Pad) -> anyhow::Result<()> {
     }
     println!("пульсация: отправлено {n} кадров без ошибок");
     Ok(show(c.led())?)
+}
+
+/// Наблюдение во время игры. Ничего не отправляет на геймпад.
+fn watch() -> anyhow::Result<()> {
+    let t0 = Instant::now();
+    let say = |s: String| println!("[{:>5} с] {s}", t0.elapsed().as_secs());
+    let mut seen = 0u16; // кнопки, уже дошедшие до XInput
+    let mut axes = [false; 6];
+    let mut slot = None;
+    let mut buzzing = false;
+    loop {
+        let Ok(Some(pad)) = hid::find() else {
+            say("геймпад недоступен".into());
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        };
+        say(format!("геймпад на связи: {:?}", pad.link));
+        let mut buf = vec![0u8; pad.input_len.max(78)];
+        let off = if pad.link == Link::Usb { 1 } else { 3 } + 18;
+        let (mut prev, mut sum, mut n) = (None::<[i32; 3]>, 0f64, 0u32);
+        let (mut tick, mut last) = (Instant::now(), Instant::now());
+        let mut battery = None;
+        loop {
+            match pad.read(&mut buf, Duration::from_millis(100)) {
+                Ok(0) => {}
+                Ok(len) => {
+                    if last.elapsed() > Duration::from_millis(250) {
+                        say(format!("пауза связи {} мс", last.elapsed().as_millis()));
+                    }
+                    last = Instant::now();
+                    if let Some(b) = parse_input(pad.link, &buf[..len]).and_then(|s| s.battery) {
+                        if battery != Some(b) {
+                            say(format!("заряд {b}%"));
+                            battery = Some(b);
+                        }
+                        let a = [0, 2, 4].map(|i| i16::from_le_bytes([buf[off + i], buf[off + i + 1]]) as i32);
+                        if let Some(p) = prev {
+                            sum += (0..3).map(|i| (a[i] - p[i]).abs() as f64).sum::<f64>();
+                            n += 1;
+                        }
+                        prev = Some(a);
+                    }
+                }
+                Err(e) => {
+                    say(format!("связь потеряна: {e}"));
+                    break;
+                }
+            }
+            let now = (0..4).find(|i| xinput(*i).is_some());
+            if now != slot {
+                say(format!("слот XInput: {slot:?} -> {now:?}"));
+                slot = now;
+            }
+            if let Some(g) = now.and_then(xinput) {
+                if g.wButtons & !seen != 0 {
+                    say(format!("новая кнопка дошла до Windows: {:#06x}", g.wButtons & !seen));
+                    seen |= g.wButtons;
+                }
+                let v = [
+                    g.bLeftTrigger > 60,
+                    g.bRightTrigger > 60,
+                    g.sThumbLX.unsigned_abs() > 16000,
+                    g.sThumbLY.unsigned_abs() > 16000,
+                    g.sThumbRX.unsigned_abs() > 16000,
+                    g.sThumbRY.unsigned_abs() > 16000,
+                ];
+                for (i, name) in ["LT", "RT", "левый стик X", "левый стик Y", "правый стик X", "правый стик Y"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if v[i] && !axes[i] {
+                        axes[i] = true;
+                        say(format!("ось дошла до Windows: {name}"));
+                    }
+                }
+            }
+            if tick.elapsed() > Duration::from_millis(500) {
+                let s = sum / n.max(1) as f64;
+                if (s > 90.0) != buzzing {
+                    buzzing = s > 90.0;
+                    say(format!(
+                        "{} (дрожание {s:.0})",
+                        if buzzing {
+                            "вибрация началась"
+                        } else {
+                            "вибрация закончилась"
+                        }
+                    ));
+                }
+                (tick, sum, n) = (Instant::now(), 0.0, 0);
+            }
+        }
+    }
 }
