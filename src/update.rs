@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 const REPO: &str = "Lemonchellaa/gamepro-bridge";
 const ASSET: &str = "GameProBridge.exe";
+/// Локальный релиз для проверки обновления, задаётся только при сборке.
+const TEST_RELEASE: Option<&str> = option_env!("GPB_RELEASE");
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Сколько новая версия должна проработать, чтобы считаться исправной.
@@ -104,7 +106,8 @@ fn gh() -> Option<PathBuf> {
 fn curl(args: &[&str], timeout: Duration) -> Result<String> {
     let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
         .join(r"System32\curl.exe");
-    let mut all = vec!["-fsSL", "--proto", "=https", "--connect-timeout", "15"];
+    let mut all =
+        vec!["-fsSL", "--proto", if TEST_RELEASE.is_some() { "=file" } else { "=https" }, "--connect-timeout", "15"];
     all.extend(args);
     run(&exe, &all, timeout)
 }
@@ -127,7 +130,8 @@ fn either(via_curl: impl Fn() -> Result<String>, via_gh: impl Fn(&Path) -> Resul
 fn latest() -> Result<Release> {
     let t = Duration::from_secs(40);
     let api = format!("repos/{REPO}/releases/latest");
-    let json = either(|| curl(&[&format!("https://api.github.com/{api}")], t), |exe| run(exe, &["api", &api], t))?;
+    let url = TEST_RELEASE.map_or_else(|| format!("https://api.github.com/{api}"), String::from);
+    let json = either(|| curl(&[&url], t), |exe| run(exe, &["api", &api], t))?;
     parse_release(&json)
 }
 

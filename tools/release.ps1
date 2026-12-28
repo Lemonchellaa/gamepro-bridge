@@ -6,7 +6,7 @@ Set-Location "$PSScriptRoot\.."
 $Notes = (Resolve-Path $Notes).Path
 $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 if (git status --porcelain) { throw 'Есть несохранённые изменения, сначала сделайте коммит.' }
-if ($env:GPB_VERSION -or $env:GPB_BREAK) { throw 'Заданы переменные проверочной сборки GPB_VERSION или GPB_BREAK.' }
+if ($env:GPB_VERSION -or $env:GPB_BREAK -or $env:GPB_RELEASE) { throw 'Заданы переменные проверочной сборки GPB_*.' }
 $ErrorActionPreference = 'Continue'   # cargo и git пишут ход работы в stderr
 cargo test --lib; if ($LASTEXITCODE) { throw 'Тесты не прошли.' }
 cargo build --release; if ($LASTEXITCODE) { throw 'Сборка не удалась.' }
