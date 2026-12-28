@@ -20,6 +20,7 @@
 - Мёртвая зона стиков
 - Подсветка, пульсация при заряде 30 % и ниже
 - Значок в трее, запуск вместе с Windows
+- Светлая и тёмная темы, цвета окна следуют за подсветкой
 - Обновления по воздуху с откатом, если новая версия не запустилась
 
 Не запускайте одновременно с DS4Windows: игры увидят два геймпада.
@@ -39,9 +40,13 @@ cargo build --release
 Выпуск версии: поднять `version` в `Cargo.toml`, описать изменения в `docs/releases`, сделать коммит и запустить
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.2.0.md
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.3.0.md
 ```
 
 ## Диагностика
 
 `cargo run --bin probe -- <команда>`: `5` читает кнопки 5 секунд, `rumble` проверяет моторы по датчику движения, `led` показывает цвета и пульсацию, `xbox` проверяет виртуальный геймпад, `live` проверяет вибрацию через запущенную программу. Если работает HidHide, добавьте `probe.exe` в список разрешённых.
+
+Окно без геймпада, в любом состоянии: `cargo build --features demo`, затем `tools\looks.ps1` сохранит снимки.
+
+Шрифт Roboto Flex распространяется по лицензии [OFL](assets/fonts/OFL.txt).

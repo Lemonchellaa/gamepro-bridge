@@ -6,7 +6,9 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 const LIMIT: u64 = 512 * 1024;
 
 pub fn log(text: &str) {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let path = exe.with_file_name("bridge.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > LIMIT) {
         let _ = std::fs::rename(&path, path.with_extension("old.log"));

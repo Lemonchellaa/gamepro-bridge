@@ -20,7 +20,13 @@ pub fn rgba(size: u32, badge: bool) -> Vec<u8> {
                 out.extend([0xFF, 0x9A, 0x2B, 0xFF]);
                 continue;
             }
-            let mix = |a: u32, b: u32| if body == 0 { 0 } else { ((a * (body - mark) + b * mark) / body) as u8 };
+            let mix = |a: u32, b: u32| {
+                if body == 0 {
+                    0
+                } else {
+                    ((a * (body - mark) + b * mark) / body) as u8
+                }
+            };
             out.extend([mix(0x4D, 255), mix(0x8D, 255), 255, (body * 255 / 16) as u8]);
         }
     }

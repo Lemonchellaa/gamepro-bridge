@@ -34,7 +34,7 @@ pub fn version() -> &'static str {
     option_env!("GPB_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Release {
     pub version: String,
     pub notes: String,
@@ -175,6 +175,11 @@ pub struct Updater {
 }
 
 impl Updater {
+    #[cfg(feature = "demo")]
+    pub fn demo(phase: Phase) -> Arc<Self> {
+        Arc::new(Self { phase: Mutex::new(phase) })
+    }
+
     /// Проверяет вскоре после запуска и дальше раз в 6 часов. Сам ничего не устанавливает.
     pub fn start() -> Arc<Self> {
         let me = Arc::new(Self::default());
@@ -236,7 +241,9 @@ impl Updater {
     pub fn install_async(self: &Arc<Self>, in_tray: bool, quit: impl FnOnce() + Send + 'static) {
         let r = {
             let mut p = lock(&self.phase);
-            let (Phase::Available(r) | Phase::Failed(_, Some(r))) = &*p else { return };
+            let (Phase::Available(r) | Phase::Failed(_, Some(r))) = &*p else {
+                return;
+            };
             let r = r.clone();
             *p = Phase::Downloading(r.clone());
             r

@@ -36,6 +36,19 @@ pub struct Status {
     pub error: Option<String>,
 }
 
+impl Status {
+    /// Заметна ли разница глазу: дрожание стиков в покое не считается.
+    pub fn differs(&self, old: &Self) -> bool {
+        let (a, b) = (&self.state, &old.state);
+        let axes = |s: &PadState| [s.lx, s.ly, s.rx, s.ry, s.l2, s.r2];
+        let still = |s: &PadState| PadState { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, ..s.clone() };
+        axes(a).iter().zip(axes(b)).any(|(x, y)| x.abs_diff(y) > 2)
+            || still(a) != still(b)
+            || (self.link, self.xbox, self.motors) != (old.link, old.xbox, old.motors)
+            || self.error != old.error
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     cfg: Mutex<Config>,
@@ -55,6 +68,13 @@ impl Engine {
         let shared = Arc::new(Shared { cfg: Mutex::new(cfg), ..Default::default() });
         let s = shared.clone();
         Self { shared, worker: Some(std::thread::spawn(move || s.work())) }
+    }
+
+    /// Неподвижное состояние для снимков окна, без геймпада.
+    #[cfg(feature = "demo")]
+    pub fn demo(cfg: Config, status: Status) -> Self {
+        let shared = Shared { cfg: Mutex::new(cfg), status: Mutex::new(status), ..Default::default() };
+        Self { shared: Arc::new(shared), worker: None }
     }
 
     pub fn status(&self) -> Status {

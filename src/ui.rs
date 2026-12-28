@@ -1,24 +1,21 @@
-//! Окно программы.
+//! Окно программы: Material 3 Expressive, цвета берутся из подсветки геймпада.
 
+use crate::widgets::{self as w, bold, c, mix, plain, wide, Icon, Motion, N};
 use crate::{tray, window, Shared};
-use eframe::egui::{self, *};
+use eframe::egui::*;
 use gamepro_bridge::config::{default_target, Config, Target};
 use gamepro_bridge::ds4::{Btn, Link};
 use gamepro_bridge::engine::{Motor, Status};
 use gamepro_bridge::run::lock;
+use gamepro_bridge::shapes::{cookie, rounded, Radii, Spring, COLOR, FAST, SLOW};
+use gamepro_bridge::theme::Palette;
 use gamepro_bridge::update::{self, Phase, Release};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-const BG: Color32 = Color32::from_rgb(0x1C, 0x20, 0x27);
-const PANEL: Color32 = Color32::from_rgb(0x25, 0x2A, 0x33);
-const LINE: Color32 = Color32::from_rgb(0x36, 0x3D, 0x49);
-const INK: Color32 = Color32::from_rgb(0xE8, 0xEB, 0xF0);
-const DIM: Color32 = Color32::from_rgb(0x9A, 0xA4, 0xB3);
-const PAD: Color32 = Color32::from_rgb(0x2E, 0x34, 0x40);
-const KEY: Color32 = Color32::from_rgb(0x40, 0x48, 0x57);
-const KEY_HOVER: Color32 = Color32::from_rgb(0x4D, 0x57, 0x69);
-const WARN: Color32 = Color32::from_rgb(0xF0, 0xA0, 0x5A);
+/// Размер окна в единицах макета и масштаб макета на экране.
+pub const SIZE: Vec2 = vec2(960.0, 600.0);
+pub const ZOOM: f32 = 0.87;
 
 const COLORS: [(&str, [u8; 3]); 6] = [
     ("Синий", [0x4D, 0x8D, 0xFF]),
@@ -29,99 +26,223 @@ const COLORS: [(&str, [u8; 3]); 6] = [
     ("Розовый", [0xD7, 0x65, 0xB4]),
 ];
 
-const VIEW: Vec2 = vec2(520.0, 318.0);
+/// Левый верхний угол рисунка геймпада (520×318) в окне.
+const PAD: Vec2 = vec2(48.0, 114.0);
+const STAGE: Rect = Rect { min: pos2(16.0, 48.0), max: pos2(600.0, 440.0) };
+const TARGET: Rect = Rect { min: pos2(226.0, 368.0), max: pos2(390.0, 414.0) };
 
-enum Shape_ {
-    Round(f32, f32, f32),
-    Box(f32, f32, f32, f32, f32),
-}
-use Shape_::{Box as Bx, Round};
-
+/// Кнопка, подпись, место на рисунке (x, y, ширина, высота), скругление.
 #[rustfmt::skip]
-const KEYS: [(Btn, &str, Shape_); 18] = [
-    (Btn::L2, "L2", Bx(100.0, 4.0, 74.0, 20.0, 6.0)),
-    (Btn::R2, "R2", Bx(346.0, 4.0, 74.0, 20.0, 6.0)),
-    (Btn::L1, "L1", Bx(100.0, 29.0, 74.0, 20.0, 6.0)),
-    (Btn::R1, "R1", Bx(346.0, 29.0, 74.0, 20.0, 6.0)),
-    (Btn::Up, "Крестовина вверх", Bx(122.0, 86.0, 20.0, 26.0, 4.0)),
-    (Btn::Down, "Крестовина вниз", Bx(122.0, 134.0, 20.0, 26.0, 4.0)),
-    (Btn::Left, "Крестовина влево", Bx(95.0, 113.0, 26.0, 20.0, 4.0)),
-    (Btn::Right, "Крестовина вправо", Bx(143.0, 113.0, 26.0, 20.0, 4.0)),
-    (Btn::Triangle, "Треугольник", Round(388.0, 94.0, 14.0)),
-    (Btn::Cross, "Крестик", Round(388.0, 152.0, 14.0)),
-    (Btn::Square, "Квадрат", Round(359.0, 123.0, 14.0)),
-    (Btn::Circle, "Круг", Round(417.0, 123.0, 14.0)),
-    (Btn::Touch, "Тачпад", Bx(208.0, 68.0, 104.0, 66.0, 7.0)),
-    (Btn::Share, "Share", Bx(186.0, 74.0, 9.0, 22.0, 4.0)),
-    (Btn::Options, "Options", Bx(325.0, 74.0, 9.0, 22.0, 4.0)),
-    (Btn::L3, "Левый стик", Round(196.0, 184.0, 29.0)),
-    (Btn::R3, "Правый стик", Round(324.0, 184.0, 29.0)),
-    (Btn::Ps, "PS", Round(260.0, 186.0, 11.0)),
+const KEYS: [(Btn, &str, [f32; 5]); 18] = [
+    (Btn::L2, "L2", [96.0, 2.0, 82.0, 22.0, 11.0]),
+    (Btn::R2, "R2", [342.0, 2.0, 82.0, 22.0, 11.0]),
+    (Btn::L1, "L1", [96.0, 27.0, 82.0, 22.0, 11.0]),
+    (Btn::R1, "R1", [342.0, 27.0, 82.0, 22.0, 11.0]),
+    (Btn::Up, "Крестовина вверх", [119.0, 82.0, 26.0, 29.0, 10.0]),
+    (Btn::Down, "Крестовина вниз", [119.0, 135.0, 26.0, 29.0, 10.0]),
+    (Btn::Left, "Крестовина влево", [90.0, 110.0, 29.0, 26.0, 10.0]),
+    (Btn::Right, "Крестовина вправо", [145.0, 110.0, 29.0, 26.0, 10.0]),
+    (Btn::Triangle, "Треугольник", [371.0, 77.0, 34.0, 34.0, 17.0]),
+    (Btn::Cross, "Крестик", [371.0, 135.0, 34.0, 34.0, 17.0]),
+    (Btn::Square, "Квадрат", [342.0, 106.0, 34.0, 34.0, 17.0]),
+    (Btn::Circle, "Круг", [400.0, 106.0, 34.0, 34.0, 17.0]),
+    (Btn::Touch, "Тачпад", [206.0, 72.0, 108.0, 62.0, 18.0]),
+    (Btn::Share, "Share", [184.0, 73.0, 12.0, 26.0, 6.0]),
+    (Btn::Options, "Options", [324.0, 73.0, 12.0, 26.0, 6.0]),
+    (Btn::L3, "Левый стик", [167.0, 155.0, 58.0, 58.0, 29.0]),
+    (Btn::R3, "Правый стик", [295.0, 155.0, 58.0, 58.0, 29.0]),
+    (Btn::Ps, "PS", [247.0, 172.0, 26.0, 26.0, 13.0]),
 ];
+
+/// Контуры, посчитанные один раз.
+struct Shapes {
+    outline: Vec<Pos2>,
+    /// Обычный и выбранный вид каждой кнопки из `KEYS`.
+    keys: Vec<(Radii, Radii)>,
+    big: Radii,
+    dot: Radii,
+    dot_on: Radii,
+    motors: [Radii; 2],
+}
+
+impl Shapes {
+    fn new() -> Self {
+        let keys = KEYS.iter().map(|&(b, _, [_, _, w, h, r])| {
+            let on = match b {
+                Btn::L3 | Btn::R3 => cookie(N, 9, w / 2.0 + 4.0, 0.042),
+                Btn::Triangle | Btn::Cross | Btn::Square | Btn::Circle | Btn::Ps => cookie(N, 8, w / 2.0 + 4.0, 0.055),
+                Btn::Touch => rounded(N, w + 4.0, h + 4.0, 31.0),
+                _ => rounded(N, w + 6.0, h + 6.0, if w < 16.0 { 9.0 } else { 7.0 }),
+            };
+            (rounded(N, w, h, r), on)
+        });
+        Self {
+            outline: body_outline(),
+            keys: keys.collect(),
+            big: cookie(N, 12, 186.0, 0.028),
+            dot: cookie(N, 8, 18.0, 0.0),
+            dot_on: cookie(N, 8, 23.0, 0.055),
+            motors: [cookie(N, 9, 22.0, 0.045), cookie(N, 7, 15.0, 0.065)],
+        }
+    }
+}
 
 pub struct App {
     shared: Shared,
     /// Открыто окошко «Что нового».
     show_notes: bool,
+    /// Открыт выбор кнопки Xbox.
+    choosing: bool,
     cfg: Config,
     unsaved: bool,
     autostart: bool,
     selected: Btn,
     note: Option<String>,
-    outline: Vec<Pos2>,
+    /// Мотор, который проверяют кнопкой, и когда проверка кончится.
+    testing: Option<(Motor, Instant)>,
+    shapes: Shapes,
+    motion: Motion,
+    pal: Palette,
+    from: Palette,
+    to: Palette,
+    /// Ход смены палитры от 0 до 1.
+    recolor: Spring,
+    /// Сколько раз повернулась большая фигура.
+    turns: u32,
+    spin: [f32; 2],
+    dark: bool,
+    blurred: bool,
     last_frame: Instant,
+    /// Пока окно живо, `watch` будит его при изменениях.
+    _alive: Arc<()>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, shared: Shared, note: Option<String>) -> Self {
-        setup_style(&cc.egui_ctx);
+        let ctx = &cc.egui_ctx;
+        w::fonts(ctx);
+        ctx.set_zoom_factor(ZOOM);
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let cfg = lock(&shared.engine).config();
-        Self {
+        let dark = cfg.dark.unwrap_or(ctx.system_theme() != Some(Theme::Light));
+        let pal = Palette::new(cfg.color, dark);
+        let alive = Arc::new(());
+        watch(ctx.clone(), shared.clone(), Arc::downgrade(&alive));
+        #[allow(unused_mut)]
+        let mut app = Self {
             shared,
             show_notes: false,
+            choosing: false,
             cfg,
             unsaved: false,
             autostart: window::autostart(),
             selected: Btn::Cross,
             note,
-            outline: body_outline(),
+            testing: None,
+            shapes: Shapes::new(),
+            motion: Motion::new(window::animations()),
+            pal,
+            from: pal,
+            to: pal,
+            recolor: Spring::at(1.0),
+            turns: 0,
+            spin: [0.0; 2],
+            dark,
+            blurred: window::backdrop(dark),
             last_frame: Instant::now(),
-        }
+            _alive: alive,
+        };
+        #[cfg(feature = "demo")]
+        app.demo();
+        app
     }
 
-    fn accent(&self) -> Color32 {
-        let [r, g, b] = self.cfg.color;
-        Color32::from_rgb(r, g, b)
+    #[cfg(feature = "demo")]
+    fn demo(&mut self) {
+        use crate::demo::{button, get};
+        self.selected = get("sel").map_or(Btn::Cross, |b| button(&b));
+        self.choosing = get("open").as_deref() == Some("menu");
+        self.show_notes = get("open").as_deref() == Some("notes");
+        self.autostart = get("auto").as_deref() != Some("0");
     }
 
     fn save(&mut self) {
         self.note = self.cfg.save(&Config::path()).err().map(|e| format!("Настройки не сохранились: {e}"));
         self.unsaved = false;
     }
+
+    /// Плавно перекрашивает окно, когда сменились подсветка или тема.
+    fn repaint_theme(&mut self, ctx: &Context) {
+        let dark = self.cfg.dark.unwrap_or(ctx.system_theme() != Some(Theme::Light));
+        if dark != self.dark {
+            self.dark = dark;
+            self.blurred = window::backdrop(dark);
+        }
+        let to = Palette::new(self.cfg.color, dark);
+        if to != self.to {
+            (self.from, self.to) = (self.pal, to);
+            self.recolor = Spring::at(0.0);
+        }
+        if !self.motion.enabled {
+            self.recolor = Spring::at(1.0);
+        } else if self.recolor.x != 1.0 {
+            self.motion.moving |= self.recolor.step(1.0, COLOR, self.motion.dt);
+        }
+        self.pal = self.from.lerp(&self.to, self.recolor.x);
+        style(ctx, &self.pal);
+    }
+}
+
+/// Перерисовывает окно, только когда на нём что-то изменилось: само по себе оно не тратит процессор.
+fn watch(ctx: Context, shared: Shared, alive: Weak<()>) {
+    std::thread::spawn(move || {
+        let look = || (lock(&shared.engine).status(), shared.updater.phase());
+        let mut last = look();
+        while alive.strong_count() > 0 {
+            std::thread::sleep(Duration::from_millis(33));
+            let new = look();
+            if new.1 != last.1 || new.0.differs(&last.0) {
+                last = new;
+                ctx.request_repaint();
+            }
+        }
+    });
 }
 
 impl eframe::App for App {
+    /// Нажатия из `click=x,y;x,y` (в единицах макета) по одному каждые 0,35 с.
+    #[cfg(feature = "demo")]
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
+        crate::demo::clicks(ctx.input(|i| i.time), raw);
+    }
+
+    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
+        let a = match (self.blurred, self.dark) {
+            (false, _) => 1.0,
+            (_, true) => 0.55,
+            (_, false) => 0.5,
+        };
+        c(self.pal.bg).gamma_multiply(a).to_normalized_gamma_f32()
+    }
+
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         // Без vsync каждое движение мыши рисовало бы кадр, держим не больше 60 в секунду.
         std::thread::sleep(Duration::from_millis(16).saturating_sub(self.last_frame.elapsed()));
+        self.motion.dt = self.last_frame.elapsed().as_secs_f32();
+        self.motion.moving = false;
         self.last_frame = Instant::now();
         let status = lock(&self.shared.engine).status();
-        let accent = self.accent();
-        ctx.style_mut(|s| {
-            s.visuals.selection.bg_fill = accent;
-            s.visuals.selection.stroke = Stroke::new(2.0_f32, Color32::WHITE);
-        });
         let before = self.cfg.clone();
+        self.repaint_theme(ctx);
 
-        SidePanel::right("settings")
-            .exact_width(300.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(PANEL).inner_margin(Margin { left: 20, right: 20, top: 18, bottom: 18 }))
-            .show(ctx, |ui| self.settings(ui));
-        CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 18, bottom: 18 }))
-            .show(ctx, |ui| self.pad_view(ui, &status));
+        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+            self.title_bar(ui);
+            self.stage(ui, &status);
+            self.light(ui);
+            self.battery(ui, &status);
+            self.settings(ui, &status);
+        });
+        self.target_menu(ctx);
         if let (true, Some(r)) = (self.show_notes, self.shared.updater.available()) {
             self.notes_window(ctx, &r);
         }
@@ -130,11 +251,33 @@ impl eframe::App for App {
             lock(&self.shared.engine).set_config(&self.cfg);
             self.unsaved = true;
         }
+        #[cfg(feature = "demo")]
+        {
+            self.unsaved = false;
+            ctx.request_repaint();
+            let shot = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(img) = shot {
+                crate::demo::save(&img, &self.cfg);
+                std::process::exit(0);
+            }
+            if ctx.input(|i| i.time) > crate::demo::length() && crate::demo::get("out").is_some() {
+                ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
+            }
+        }
         if self.unsaved && !ctx.input(|i| i.pointer.any_down()) {
             self.save();
         }
-        // egui вычитает из задержки длительность кадра, выходит около 30 кадров/с.
-        ctx.request_repaint_after(Duration::from_millis(50));
+        let glow = self.cfg.pulse(status.state.battery, status.state.charging, 1.0) < 1.0;
+        if self.motion.moving || (status.motors != (0, 0) && self.motion.enabled) {
+            ctx.request_repaint();
+        } else if glow || self.testing.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -145,148 +288,382 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn settings(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().slider_width = ui.available_width();
-        heading(ui, "Вибрация", &format!("{}%", self.cfg.vibration));
-        ui.add(Slider::new(&mut self.cfg.vibration, 0..=150).show_value(false).trailing_fill(true));
-        ui.add_space(4.0);
-        ui.columns(2, |c| {
-            for (ui, (text, motor)) in c.iter_mut().zip([("Левый мотор", Motor::Left), ("Правый мотор", Motor::Right)])
+    fn title_bar(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let bar = Rect::from_min_size(Pos2::ZERO, vec2(SIZE.x, 48.0));
+        if ui.interact(bar, ui.id().with("bar"), Sense::drag()).drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        let title = format!("{} {}", crate::TITLE, update::version());
+        let t = ui.painter().text(pos2(24.0, 24.0), Align2::LEFT_CENTER, title, plain(14.5), c(pal.dim));
+
+        let phase = self.shared.updater.phase();
+        let checking = matches!(phase, Phase::Checking);
+        let m = &mut self.motion;
+        let time = ui.input(|i| i.time) as f32;
+        let turn = if checking && m.enabled { time * 5.0 } else { 0.0 };
+        m.moving |= checking;
+        let at = pos2(t.right() + 28.0, 24.0);
+        if w::icon_button(ui, m, &pal, at, Icon::Refresh, "Проверить обновления", turn)
+            .on_hover_text("Проверить обновления")
+            .clicked()
+            && !checking
+        {
+            self.shared.updater.check_async();
+        }
+        let short = match &phase {
+            Phase::Checking => "Проверяю обновления…",
+            Phase::UpToDate => "Последняя версия",
+            Phase::Failed(_, None) => "Не удалось проверить",
+            _ => "",
+        };
+        let g = ui.painter().layout_no_wrap(short.into(), plain(14.0), c(pal.dim));
+        let place = Rect::from_min_size(pos2(at.x + 26.0, 24.0 - g.size().y / 2.0), g.size());
+        ui.painter().galley(place.min, g, c(pal.dim));
+        if let Phase::Failed(e, None) = &phase {
+            ui.interact(place, ui.id().with("why"), Sense::hover()).on_hover_text(e);
+        }
+
+        for (x, icon, name) in [
+            (
+                840.0,
+                if self.dark { Icon::Sun } else { Icon::Moon },
+                if self.dark { "Светлая тема" } else { "Тёмная тема" },
+            ),
+            (884.0, Icon::Minimize, "Свернуть"),
+            (928.0, Icon::Close, "Закрыть"),
+        ] {
+            if w::icon_button(ui, &mut self.motion, &pal, pos2(x, 24.0), icon, name, 0.0).on_hover_text(name).clicked()
             {
-                if wide_button(ui, text).clicked() {
-                    lock(&self.shared.engine).test_motor(motor);
+                match icon {
+                    Icon::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                    Icon::Close => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                    _ => self.cfg.dark = Some(!self.dark),
                 }
             }
-        });
+        }
+        self.update_strip(ui, &phase, at.x + 26.0, 810.0);
+    }
 
-        ui.add_space(18.0);
-        heading(ui, "Мёртвая зона стиков", &format!("{}%", self.cfg.deadzone));
-        ui.add(Slider::new(&mut self.cfg.deadzone, 0..=30).show_value(false).trailing_fill(true));
+    /// Полоса в заголовке, когда есть новая версия.
+    fn update_strip(&mut self, ui: &mut Ui, phase: &Phase, left: f32, right: f32) {
+        let pal = self.pal;
+        let text = match phase {
+            Phase::Available(r) => format!("Вышла версия {}", r.version),
+            Phase::Downloading(r) => format!("Скачиваю версию {}…", r.version),
+            Phase::Restarting => "Перезапускаюсь…".into(),
+            Phase::Failed(e, Some(_)) => e.clone(),
+            _ => return,
+        };
+        let buttons = if self.shared.updater.available().is_some() { 206.0 } else { 0.0 };
+        let mut job = text::LayoutJob::simple_singleline(text.clone(), bold(14.0), c(pal.on_ter_box));
+        job.wrap = text::TextWrapping::truncate_at_width(right - left - buttons - 32.0);
+        let g = ui.painter().layout_job(job);
+        let width = g.size().x + buttons + 32.0;
+        let rect = Rect::from_min_max(pos2(right - width, 6.0), pos2(right, 42.0));
+        ui.painter().rect_filled(rect, 18.0, c(pal.ter_box));
+        ui.interact(rect, ui.id().with("news"), Sense::hover()).on_hover_text(text);
+        ui.painter().galley(pos2(rect.left() + 16.0, 24.0 - g.size().y / 2.0), g, c(pal.on_ter_box));
+        if buttons == 0.0 {
+            return;
+        }
+        let b = |x0: f32, x1: f32| Rect::from_min_max(pos2(right - x0, 9.0), pos2(right - x1, 39.0));
+        let m = &mut self.motion;
+        if w::pill(ui, m, b(206.0, 104.0), "Что нового", c(pal.ter_box), c(pal.on_ter_box), 15.0, 15.0).clicked()
+        {
+            self.show_notes = true;
+        }
+        if w::pill(ui, m, b(100.0, 3.0), "Обновить", c(pal.pri), c(pal.on_pri), 15.0, 15.0).clicked() {
+            self.install();
+        }
+    }
 
-        ui.add_space(18.0);
-        heading(ui, "Подсветка", "");
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 9.0;
-            for (name, c) in COLORS {
-                let (rect, r) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-                r.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, self.cfg.color == c, name));
-                let p = ui.painter();
-                p.circle_filled(rect.center(), 13.0, Color32::from_rgb(c[0], c[1], c[2]));
-                if self.cfg.color == c || r.has_focus() {
-                    p.circle_stroke(rect.center(), 16.5, Stroke::new(2.0_f32, INK));
-                }
-                if r.on_hover_text(name).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    self.cfg.color = c;
+    fn stage(&mut self, ui: &mut Ui, st: &Status) {
+        let pal = self.pal;
+        let on = st.link.is_some();
+        ui.painter().rect_filled(STAGE, 36.0, self.card());
+        let turn = self.motion.to("turn", self.turns as f32 * 30f32.to_radians(), SLOW);
+        let live = self.motion.on("live", on, COLOR);
+        let big = mix(c(pal.body), c(pal.pri_box), live);
+        let p = ui.painter().with_clip_rect(STAGE);
+        w::blob(&p, pos2(308.0, 248.0), self.shapes.big.iter().copied(), turn, big);
+
+        let message = st.error.clone().map(|e| (e, true)).or_else(|| self.note.clone().map(|n| (n, false)));
+        if let Some((text, bad)) = message {
+            let (fill, ink) =
+                if bad { (c(pal.err_box), c(pal.on_err_box)) } else { (c(pal.sec_box), c(pal.on_sec_box)) };
+            let g =
+                ui.painter().layout(text.clone(), bold(14.0), ink, STAGE.width() - 56.0 - if bad { 0.0 } else { 36.0 });
+            let rect = Rect::from_min_size(pos2(28.0, 58.0), vec2(STAGE.width() - 24.0, g.size().y.max(20.0) + 16.0));
+            ui.painter().rect_filled(rect, 18.0, fill);
+            ui.painter().galley(pos2(rect.left() + 16.0, rect.center().y - g.size().y / 2.0), g, ink);
+            if !bad {
+                let r = w::hit(ui, rect, "note", w::info(&text), 18.0).on_hover_text("Скрыть");
+                w::icon(ui.painter(), pos2(rect.right() - 22.0, rect.center().y), 18.0, 1.7, ink, Icon::Close, 0.0);
+                if r.clicked() {
+                    self.note = None;
                 }
             }
-        });
+        } else {
+            ui.painter().text(pos2(40.0, 84.0), Align2::LEFT_CENTER, "GPS13B", wide(30.0), c(pal.ink));
+            let (text, icon, fill, ink) = match (on, st.xbox) {
+                (true, true) => ("Xbox 360", Some(Icon::Check), pal.ter_box, pal.on_ter_box),
+                (true, false) => ("Подключаю Xbox 360…", None, pal.sec_box, pal.on_sec_box),
+                _ => ("Жду геймпад", None, pal.sec_box, pal.on_sec_box),
+            };
+            let g = ui.painter().layout_no_wrap(text.into(), bold(14.5), c(ink));
+            let lead = if icon.is_some() { 38.0 } else { 16.0 };
+            let rect = Rect::from_min_max(pos2(580.0 - g.size().x - lead - 16.0, 66.0), pos2(580.0, 102.0));
+            ui.painter().rect_filled(rect, 18.0, c(fill));
+            ui.painter().galley(pos2(rect.left() + lead, 84.0 - g.size().y / 2.0), g, c(ink));
+            if let Some(i) = icon {
+                w::icon(ui.painter(), pos2(rect.left() + 21.0, 84.0), 18.0, 2.0, c(ink), i, 0.0);
+            }
+        }
 
-        ui.add_space(8.0);
-        ui.checkbox(&mut self.cfg.low_battery_pulse, "Пульсация от 30% и ниже");
+        self.draw_pad(ui, st, live);
 
-        ui.add_space(18.0);
-        heading(ui, "Запуск", "");
-        if ui.checkbox(&mut self.autostart, "Вместе с Windows").changed() {
+        let name = KEYS.iter().find(|x| x.0 == self.selected).map_or("", |x| x.1);
+        let ink = mix(c(pal.ink), c(pal.on_pri_box), live);
+        ui.painter().text(pos2(308.0, 354.0), Align2::CENTER_CENTER, format!("{name} в игре"), bold(14.0), ink);
+        let t = self.cfg.target(self.selected);
+        let about = WidgetInfo::labeled(WidgetType::ComboBox, true, format!("{name} в игре: {}", t.label()));
+        let r = w::hit(ui, TARGET, "target", about, 23.0);
+        let fill = w::state(&mut self.motion, &r, c(pal.pri), c(pal.on_pri));
+        ui.painter().rect_filled(TARGET, 23.0, fill);
+        let text = if t == Target::None { "Ничего" } else { t.label() };
+        ui.painter().text(TARGET.center(), Align2::CENTER_CENTER, text, bold(17.0), c(pal.on_pri));
+        let a = pos2(TARGET.right() - 24.0, TARGET.center().y);
+        let tri = vec![a + vec2(-6.0, -3.0), a + vec2(6.0, -3.0), a + vec2(0.0, 3.5)];
+        ui.painter().add(Shape::convex_polygon(tri, c(pal.on_pri), Stroke::NONE));
+        if r.clicked() {
+            self.choosing = !self.choosing;
+        }
+        if t != default_target(self.selected) {
+            let at = pos2(TARGET.right() + 26.0, TARGET.center().y);
+            ui.painter().circle_filled(at, 18.0, c(pal.sec_box));
+            if w::icon_button(ui, &mut self.motion, &pal, at, Icon::Undo, "Вернуть", 0.0)
+                .on_hover_text("Вернуть как было")
+                .clicked()
+            {
+                self.cfg.set_target(self.selected, default_target(self.selected));
+            }
+        }
+    }
+
+    /// Фон карточек: пропускает размытый рабочий стол, если он есть.
+    fn card(&self) -> Color32 {
+        c(self.pal.card).gamma_multiply(if self.blurred { 0.6 } else { 1.0 })
+    }
+
+    fn light(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let card = Rect::from_min_max(pos2(16.0, 448.0), pos2(600.0, 584.0));
+        ui.painter().rect_filled(card, 28.0, self.card());
+        let t = ui.painter().text(pos2(40.0, 484.0), Align2::LEFT_CENTER, "Подсветка", bold(16.0), c(pal.ink));
+        let name = COLORS.iter().find(|x| x.1 == self.cfg.color).map_or("Свой цвет", |x| x.0);
+        ui.painter().text(pos2(t.right() + 10.0, 484.5), Align2::LEFT_CENTER, name, plain(14.5), c(pal.dim));
+        for (i, (name, rgb)) in COLORS.into_iter().enumerate() {
+            let at = pos2(62.0 + 56.0 * i as f32, 534.0);
+            let on = self.cfg.color == rgb;
+            let about = WidgetInfo::selected(WidgetType::RadioButton, true, on, name);
+            let r = w::hit(ui, Rect::from_center_size(at, Vec2::splat(50.0)), name, about, 25.0).on_hover_text(name);
+            if r.clicked() && !on {
+                self.cfg.color = rgb;
+                self.turns += 1;
+            }
+            let m = &mut self.motion;
+            let k = m.on((r.id, "on"), on, FAST);
+            let grow = 1.0 + 0.08 * m.on((r.id, "over"), r.hovered(), FAST);
+            let p = ui.painter();
+            w::blob(p, at, w::morph(&self.shapes.dot, &self.shapes.dot_on, k, grow), 0.0, c(rgb));
+            if on {
+                w::icon(p, at, 24.0, 3.0, Color32::from_rgb(0x11, 0x13, 0x18), Icon::Check, 0.0);
+            }
+        }
+        let rect = Rect::from_min_size(pos2(396.0, 484.0), vec2(184.0, 64.0));
+        let on = &mut self.cfg.low_battery_pulse;
+        w::tile(ui, &mut self.motion, &pal, rect, Icon::Pulse, "Пульсация", "От 30% и ниже", on);
+    }
+
+    fn battery(&mut self, ui: &mut Ui, st: &Status) {
+        let pal = self.pal;
+        let card = Rect::from_min_max(pos2(608.0, 48.0), pos2(944.0, 136.0));
+        let mid = card.center().y;
+        let p = ui.painter();
+        let (box_fill, box_ink) = (c(pal.sec_box), c(pal.on_sec_box));
+        let Some(link) = st.link else {
+            p.rect_filled(card, 44.0, box_fill);
+            p.text(pos2(card.center().x, mid - 11.0), Align2::CENTER_CENTER, "Нажмите PS", bold(18.0), box_ink);
+            p.text(
+                pos2(card.center().x, mid + 13.0),
+                Align2::CENTER_CENTER,
+                "чтобы подключить геймпад",
+                plain(14.5),
+                box_ink,
+            );
+            return;
+        };
+        let (name, sign) = if link == Link::Usb { ("USB", Icon::Usb) } else { ("Bluetooth", Icon::Bluetooth) };
+        let label = |x: f32, ink: Color32| {
+            w::icon(p, pos2(x + 10.0, mid), 20.0, 2.0, ink, sign, 0.0);
+            let dy = if st.state.charging { 10.0 } else { 0.0 };
+            p.text(pos2(x + 26.0, mid - dy), Align2::LEFT_CENTER, name, bold(14.5), ink);
+            if st.state.charging {
+                p.text(pos2(x + 26.0, mid + dy), Align2::LEFT_CENTER, "заряжается", plain(13.8), ink);
+            }
+        };
+        let Some(b) = st.state.battery else {
+            p.rect_filled(card, 44.0, box_fill);
+            label(card.center().x - 50.0, box_ink);
+            return;
+        };
+        let level = self.motion.to("battery", b.min(100) as f32 / 100.0, COLOR).clamp(0.0, 1.0);
+        let low = b <= 30 && !st.state.charging;
+        let (fill, ink) = if low { (c(pal.err), c(pal.on_err)) } else { (c(pal.pri), c(pal.on_pri)) };
+        let cut = card.left() + card.width() * level;
+        let percent = |x: f32, ink: Color32| {
+            let tank = Rect::from_center_size(pos2(x + 9.0, mid + 2.0), vec2(18.0, 28.0));
+            p.rect_filled(
+                Rect::from_center_size(pos2(x + 9.0, mid - 14.0), vec2(7.0, 5.0)),
+                1.5,
+                ink.gamma_multiply(0.4),
+            );
+            p.rect_filled(tank, 4.0, ink.gamma_multiply(0.4));
+            let mut full = tank;
+            full.min.y = tank.bottom() - tank.height() * level;
+            p.with_clip_rect(full).rect_filled(tank, 4.0, ink);
+            p.text(pos2(x + 30.0, mid), Align2::LEFT_CENTER, format!("{b}%"), wide(31.0), ink)
+        };
+        // Надписи целиком стоят на одной из частей, даже когда заряд почти полный или почти пустой.
+        let (left, right) = (cut - card.left(), card.right() - cut);
+        if right < 130.0 {
+            p.rect_filled(card, 44.0, box_fill);
+            p.with_clip_rect(Rect::from_min_max(card.min, pos2(cut, card.bottom()))).rect_filled(card, 44.0, fill);
+            let t = percent(card.left() + 26.0, ink);
+            label(t.right() + 18.0, ink);
+        } else if left < 160.0 {
+            p.rect_filled(card, 44.0, box_fill);
+            p.with_clip_rect(Rect::from_min_max(card.min, pos2(cut, card.bottom()))).rect_filled(card, 44.0, fill);
+            let t = percent(cut.max(card.left() + 14.0) + 12.0, box_ink);
+            if right > 250.0 {
+                label(t.right() + 14.0, box_ink);
+            } else {
+                w::icon(p, pos2(t.right() + 26.0, mid), 20.0, 2.0, box_ink, sign, 0.0);
+            }
+        } else {
+            let a = Rect::from_min_max(card.min, pos2(cut - 2.0, card.bottom()));
+            let z = Rect::from_min_max(pos2(cut + 2.0, card.top()), card.max);
+            p.rect_filled(a, CornerRadius { nw: 44, sw: 44, ne: 12, se: 12 }, fill);
+            p.rect_filled(z, CornerRadius { nw: 12, sw: 12, ne: 44, se: 44 }, box_fill);
+            percent(a.left() + 26.0, ink);
+            label(z.left() + 16.0, box_ink);
+        }
+    }
+
+    fn settings(&mut self, ui: &mut Ui, st: &Status) {
+        let pal = self.pal;
+        let card = self.card();
+        let (x0, x1) = (608.0, 944.0);
+        let area = |y0: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        let head = |ui: &Ui, y: f32, name: &str, value: u32| {
+            ui.painter().text(pos2(x0 + 20.0, y), Align2::LEFT_CENTER, name, bold(16.0), c(pal.ink));
+            ui.painter().text(pos2(x1 - 20.0, y), Align2::RIGHT_CENTER, format!("{value}%"), wide(21.0), c(pal.ink));
+        };
+        let track = |y: f32| Rect::from_center_size(pos2((x0 + x1) / 2.0, y), vec2(296.0, 44.0));
+        let m = &mut self.motion;
+
+        ui.painter().rect_filled(area(144.0, 349.0), CornerRadius { nw: 28, ne: 28, sw: 6, se: 6 }, card);
+        head(ui, 170.0, "Вибрация", self.cfg.vibration as u32);
+        let power = st.motors.0.max(st.motors.1) as f32 / 255.0;
+        let wave = if power > 0.0 { 0.35 + 0.65 * power } else { 0.0 };
+        let mut v = self.cfg.vibration as u32;
+        w::slider(ui, m, &pal, track(236.0), "Вибрация", &mut v, 150, wave);
+        self.cfg.vibration = v as u16;
+        if self.testing.is_some_and(|t| t.1 < Instant::now()) {
+            self.testing = None;
+        }
+        let active = |x: Motor| self.testing.is_some_and(|t| t.0 == x);
+        let l = m.on("test left", active(Motor::Left), FAST);
+        let r = m.on("test right", active(Motor::Right), FAST);
+        let split = x0 + 20.0 + 292.0 * (1.0 + 0.3 * l) / (2.0 + 0.3 * (l + r));
+        let row = area(289.0, 333.0);
+        for (motor, text, rect, k, left, right) in [
+            (Motor::Left, "Левый мотор", row.with_min_x(x0 + 20.0).with_max_x(split), l, 22.0, lerp(8.0..=22.0, l)),
+            (
+                Motor::Right,
+                "Правый мотор",
+                row.with_min_x(split + 4.0).with_max_x(x1 - 20.0),
+                r,
+                lerp(8.0..=22.0, r),
+                22.0,
+            ),
+        ] {
+            let fill = mix(c(pal.sec_box), c(pal.pri), k);
+            let ink = mix(c(pal.on_sec_box), c(pal.on_pri), k);
+            if w::pill(ui, m, rect, text, fill, ink, left, right).clicked() {
+                lock(&self.shared.engine).test_motor(motor);
+                self.testing = Some((motor, Instant::now() + Duration::from_millis(900)));
+            }
+        }
+
+        ui.painter().rect_filled(area(352.0, 460.0), CornerRadius { nw: 6, ne: 6, sw: 28, se: 28 }, card);
+        head(ui, 378.0, "Мёртвая зона", self.cfg.deadzone as u32);
+        let mut v = self.cfg.deadzone as u32;
+        w::slider(ui, m, &pal, track(424.0), "Мёртвая зона", &mut v, 30, 0.0);
+        self.cfg.deadzone = v as u8;
+
+        let half = area(468.0, 532.0);
+        let (a, b) = (half.with_max_x(772.0), half.with_min_x(780.0));
+        if w::tile(ui, m, &pal, a, Icon::Power, "Автозапуск", "С Windows", &mut self.autostart) {
             if let Err(e) = window::set_autostart(self.autostart) {
                 self.note = Some(format!("Автозапуск не изменился: {e}"));
                 self.autostart = window::autostart();
             }
         }
-        ui.checkbox(&mut self.cfg.close_to_tray, "Сворачивать в трей");
-
-        ui.add_space(18.0);
-        if wide_button(ui, "Сбросить настройки").clicked() {
-            self.cfg = Config::default();
-        }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| self.version_row(ui));
-    }
-
-    fn pad_view(&mut self, ui: &mut Ui, st: &Status) {
-        let on = st.link.is_some();
-        let left = match st.link {
-            None => "Нажмите PS, чтобы подключить".to_string(),
-            Some(l) => {
-                let mut s = if l == Link::Usb { "USB" } else { "Bluetooth" }.to_string();
-                if let Some(b) = st.state.battery {
-                    s += &format!(", заряд {b}%");
-                }
-                if st.state.charging {
-                    s += ", заряжается";
-                }
-                s
-            }
-        };
-        let right = match (on, st.xbox) {
-            (true, true) => "Игры видят геймпад",
-            (true, false) if st.error.is_some() => "Не подключён",
-            (true, false) => "Подключается…",
-            _ => "Ждёт геймпад",
-        };
-        self.route(ui, &left, right, on && st.xbox);
-
-        let message = st.error.as_ref().or(self.note.as_ref());
-        let phase = self.shared.updater.phase();
-        let strip = !matches!(phase, Phase::Idle | Phase::Checking | Phase::UpToDate | Phase::Failed(_, None));
-        let below = 44.0 + if strip { 52.0 } else { 0.0 };
-        let (area, _) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, below), Sense::hover());
-        let mut top = area.top() + 8.0;
-        if let Some(m) = message {
-            let g = ui.painter().layout(m.clone(), FontId::proportional(13.0), WARN, area.width());
-            top += g.size().y + 4.0;
-            ui.painter().galley(pos2(area.left(), area.top() + 4.0), g, WARN);
-        }
-        let k = ((area.bottom() - top) / VIEW.y).min(area.width() / VIEW.x);
-        let org = pos2(area.center().x - VIEW.x * k / 2.0, top);
-        self.draw_pad(ui, st, on, org, k);
-
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let name = KEYS.iter().find(|x| x.0 == self.selected).map_or("", |x| x.1);
-            ui.label(name);
-            arrow(ui);
-            let mut t = self.cfg.target(self.selected);
-            ComboBox::from_id_salt("target").width(140.0).height(420.0).selected_text(t.label()).show_ui(ui, |ui| {
-                for x in Target::ALL {
-                    ui.selectable_value(&mut t, x, x.label());
-                }
-            });
-            self.cfg.set_target(self.selected, t);
-            if t != default_target(self.selected) && ui.button("Вернуть").clicked() {
-                self.cfg.set_target(self.selected, default_target(self.selected));
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new("Нажмите кнопку на схеме, чтобы переназначить").size(13.0).color(DIM));
-            });
-        });
-        if strip {
-            self.update_strip(ui, &phase);
+        w::tile(ui, m, &pal, b, Icon::Tray, "В трей", "При закрытии", &mut self.cfg.close_to_tray);
+        if w::pill(ui, m, area(540.0, 584.0), "Сбросить всё", c(pal.sec_box), c(pal.on_sec_box), 22.0, 22.0).clicked()
+        {
+            self.cfg = Config { dark: self.cfg.dark, ..Config::default() };
+            self.turns += 1;
         }
     }
 
-    /// Полоса внизу, когда есть новая версия.
-    fn update_strip(&mut self, ui: &mut Ui, phase: &Phase) {
-        ui.add_space(8.0);
-        Frame::new().fill(PANEL).corner_radius(6).inner_margin(Margin::symmetric(12, 5)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let text = match phase {
-                    Phase::Available(r) => format!("Вышла версия {}", r.version),
-                    Phase::Downloading(r) => format!("Скачиваю версию {}…", r.version),
-                    Phase::Restarting => "Перезапускаюсь…".into(),
-                    Phase::Failed(e, _) => e.clone(),
-                    _ => String::new(),
-                };
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.shared.updater.available().is_some() {
-                        if ui.button("Обновить").clicked() {
-                            self.install();
-                        }
-                        if ui.button("Что нового").clicked() {
-                            self.show_notes = true;
-                        }
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(text).truncate()));
-                });
-            });
+    /// Выбор кнопки Xbox: сетка над кнопкой выбора.
+    fn target_menu(&mut self, ctx: &Context) {
+        let k = self.motion.on("menu", self.choosing, COLOR);
+        if !self.choosing {
+            return;
+        }
+        let pal = self.pal;
+        let size = vec2(332.0, 256.0);
+        let rect =
+            Rect::from_min_size(pos2(308.0 - size.x / 2.0, TARGET.top() - 3.0 - size.y + 14.0 * (1.0 - k)), size);
+        let current = self.cfg.target(self.selected);
+        let area = Area::new(Id::new("targets")).order(Order::Foreground).fixed_pos(Pos2::ZERO);
+        area.show(ctx, |ui| {
+            let (_, back) = ui.allocate_exact_size(SIZE, Sense::click());
+            if back.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                self.choosing = false;
+            }
+            ui.set_opacity(k);
+            ui.interact(rect, ui.id().with("menu"), Sense::click());
+            let shadow = epaint::Shadow { offset: [0, 6], blur: 28, spread: 0, color: Color32::from_black_alpha(110) };
+            ui.painter().add(shadow.as_shape(rect, 24.0));
+            ui.painter().rect_filled(rect, 24.0, c(pal.menu));
+            for (i, t) in Target::ALL.into_iter().enumerate() {
+                let (col, row) = ((i % 3) as f32, (i / 3) as f32);
+                let cell =
+                    Rect::from_min_size(rect.min + vec2(10.0 + 105.0 * col, 10.0 + 40.0 * row), vec2(102.0, 36.0));
+                let text = if t == Target::None { "Ничего" } else { t.label() };
+                let on = t == current;
+                let (fill, ink) = if on { (pal.pri, pal.on_pri) } else { (pal.sec_box, pal.on_sec_box) };
+                let q = if on { 18.0 } else { 10.0 };
+                if w::pill(ui, &mut self.motion, cell, text, c(fill), c(ink), q, q).clicked() {
+                    self.cfg.set_target(self.selected, t);
+                    self.choosing = false;
+                }
+            }
         });
     }
 
@@ -298,191 +675,147 @@ impl App {
     }
 
     fn notes_window(&mut self, ctx: &Context, r: &Release) {
-        let mut open = true;
-        egui::Window::new(format!("Версия {}", r.version))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size([460.0, 320.0])
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.label(update::plain_notes(&r.notes));
+        let pal = self.pal;
+        let rect = Rect::from_center_size((SIZE / 2.0).to_pos2(), vec2(560.0, 400.0));
+        Area::new(Id::new("notes")).order(Order::Foreground).fixed_pos(Pos2::ZERO).show(ctx, |ui| {
+            let (all, back) = ui.allocate_exact_size(SIZE, Sense::click());
+            ui.painter().rect_filled(all, 0.0, Color32::from_black_alpha(120));
+            if back.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                self.show_notes = false;
+            }
+            ui.interact(rect, ui.id().with("card"), Sense::click());
+            ui.painter().rect_filled(rect, 28.0, c(pal.menu));
+            let title = format!("Версия {}", r.version);
+            ui.painter().text(rect.min + vec2(28.0, 38.0), Align2::LEFT_CENTER, title, wide(24.0), c(pal.ink));
+            let inner = Rect::from_min_max(rect.min + vec2(28.0, 66.0), rect.max - vec2(20.0, 124.0));
+            ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    ui.label(RichText::new(update::plain_notes(&r.notes)).size(15.0).color(c(pal.ink)));
                 });
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Геймпад отключится на несколько секунд. Лучше обновляться не во время игры.")
-                        .size(13.0)
-                        .color(DIM),
-                );
-                ui.add_space(4.0);
-                if ui.button("Обновить").clicked() {
-                    self.install();
-                }
             });
-        self.show_notes &= open;
-    }
-
-    fn version_row(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let text = match self.shared.updater.phase() {
-                Phase::Checking => "Проверяю обновления…".to_string(),
-                Phase::UpToDate => format!("Версия {}, последняя", update::version()),
-                Phase::Failed(e, None) => {
-                    ui.add(Label::new(RichText::new("Не удалось проверить").size(13.0).color(WARN))).on_hover_text(e);
-                    String::new()
-                }
-                _ => format!("Версия {}", update::version()),
-            };
-            ui.label(RichText::new(text).size(13.0).color(DIM));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let r = ui.add(Button::new(RichText::new("Проверить").size(13.0)));
-                if r.on_hover_text("Проверить обновления").clicked() {
-                    self.shared.updater.check_async();
-                }
-            });
+            let warn = "Геймпад отключится на несколько секунд. Лучше обновляться не во время игры.";
+            let g = ui.painter().layout(warn.into(), plain(14.0), c(pal.dim), rect.width() - 56.0);
+            ui.painter().galley(pos2(rect.left() + 28.0, rect.bottom() - 112.0), g, c(pal.dim));
+            let b = |x0: f32, x1: f32| Rect::from_min_max(rect.max - vec2(x0, 64.0), rect.max - vec2(x1, 20.0));
+            let m = &mut self.motion;
+            if w::pill(ui, m, b(272.0, 152.0), "Позже", c(pal.menu), c(pal.on_sec_box), 22.0, 22.0).clicked() {
+                self.show_notes = false;
+            }
+            if w::pill(ui, m, b(144.0, 24.0), "Обновить", c(pal.pri), c(pal.on_pri), 22.0, 22.0).clicked() {
+                self.install();
+            }
         });
     }
 
-    fn route(&self, ui: &mut Ui, left: &str, right: &str, linked: bool) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
-        let p = ui.painter();
-        let big = FontId::proportional(22.0);
-        let small = FontId::proportional(13.0);
-        p.text(rect.left_top(), Align2::LEFT_TOP, "GPS13B", big.clone(), INK);
-        let a = p.text(rect.left_bottom(), Align2::LEFT_BOTTOM, left, small.clone(), DIM);
-        p.text(rect.right_top(), Align2::RIGHT_TOP, "Xbox 360", big, INK);
-        let b = p.text(rect.right_bottom(), Align2::RIGHT_BOTTOM, right, small, DIM);
-        let ends = [pos2(a.right() + 14.0, rect.center().y), pos2(b.left() - 14.0, rect.center().y)];
-        if linked {
-            p.line_segment(ends, Stroke::new(3.0_f32, self.accent()));
-        } else {
-            p.extend(egui::Shape::dashed_line(&ends, Stroke::new(3.0_f32, LINE), 8.0, 6.0));
-        }
-    }
-
-    fn draw_pad(&mut self, ui: &mut Ui, st: &Status, on: bool, org: Pos2, k: f32) {
-        let accent = self.accent();
-        let fade = |c: Color32| if on { c } else { BG.lerp_to_gamma(c, 0.45) };
-        let at = |x: f32, y: f32| org + vec2(x, y) * k;
+    /// Геймпад; `live` — от 0 (не подключён, бледный) до 1.
+    fn draw_pad(&mut self, ui: &mut Ui, st: &Status, live: f32) {
+        let pal = self.pal;
+        let base = c(pal.card);
+        let fade = |x: Color32| mix(base, x, 0.45 + 0.55 * live);
+        let at = |x: f32, y: f32| pos2(x, y) + PAD;
         let p = ui.painter().clone();
-
-        let glow = self.cfg.pulse(st.state.battery, st.state.charging, ui.input(|i| i.time) as f32);
+        let time = ui.input(|i| i.time) as f32;
 
         // Корпус: вертикальные полоски между верхней и нижней границами контура.
+        let body = fade(c(pal.body));
         let mut mesh = Mesh::default();
-        let mut x = 42.0;
-        while x <= 478.0 {
-            let ys = crossings(&self.outline, x);
-            if let Some((a, b)) = ys {
+        for x in 43..478 {
+            if let Some((a, b)) = crossings(&self.shapes.outline, x as f32) {
                 let i = mesh.vertices.len() as u32;
-                mesh.colored_vertex(at(x, a), fade(PAD));
-                mesh.colored_vertex(at(x, b), fade(PAD));
+                mesh.colored_vertex(at(x as f32, a), body);
+                mesh.colored_vertex(at(x as f32, b), body);
                 if i >= 2 {
                     mesh.add_triangle(i - 2, i - 1, i);
                     mesh.add_triangle(i - 1, i, i + 1);
                 }
             }
-            x += 1.0;
         }
         p.add(mesh);
-        let edge = self.outline.iter().map(|q| at(q.x, q.y)).collect();
-        p.add(egui::Shape::closed_line(edge, Stroke::new(1.5_f32, fade(LINE))));
+        let edge = self.shapes.outline.iter().map(|q| *q + PAD).collect();
+        p.add(Shape::closed_line(edge, Stroke::new(1.5_f32, body)));
 
-        // Моторы: кольцо светится и дрожит, пока мотор работает.
-        let time = ui.input(|i| i.time);
-        for (cx, r, power) in [(82.0, 23.0, st.motors.0), (438.0, 15.0, st.motors.1)] {
-            let power = if on { power } else { 0 };
-            let shift = if power > 0 { (time * 90.0).sin() as f32 * 1.5 } else { 0.0 };
-            let (w, c) = if power > 0 { (2.0 + power as f32 / 60.0, accent) } else { (2.0, fade(LINE)) };
-            p.circle_stroke(at(cx + shift, 246.0), r * k, Stroke::new(w, c));
-        }
-        if st.motors != (0, 0) {
-            ui.ctx().request_repaint();
+        // Моторы растут и крутятся, пока работают.
+        for (i, (x, power, grow)) in [(82.0, st.motors.0, 0.36), (438.0, st.motors.1, 0.5)].into_iter().enumerate() {
+            let k = self.motion.to(("motor", i), if live > 0.0 { power as f32 / 255.0 } else { 0.0 }, FAST);
+            if power > 0 && self.motion.enabled {
+                self.spin[i] = (self.spin[i] + self.motion.dt * 7.0) % std::f32::consts::TAU;
+            }
+            let radii = &self.shapes.motors[i];
+            let fill = mix(fade(c(pal.motor)), c(pal.pri), k * 2.0);
+            w::blob(&p, at(x, 248.0), w::morph(radii, radii, 0.0, 1.0 + grow * k), self.spin[i], fill);
         }
 
-        for (b, name, shape) in &KEYS {
-            let rect = match *shape {
-                Round(x, y, r) => Rect::from_center_size(at(x, y), Vec2::splat(r * 2.0 * k)),
-                Bx(x, y, w, h, _) => Rect::from_min_size(at(x, y), vec2(w, h) * k),
-            };
+        // Полоска подсветки геймпада, пульсирует вместе с настоящей.
+        let glow = self.cfg.pulse(st.state.battery, st.state.charging, time);
+        let [r, g, b] = self.cfg.color;
+        let bar = Rect::from_min_size(at(212.0, 60.0), vec2(96.0, 5.0));
+        p.rect_filled(bar, 2.5, mix(body, fade(Color32::from_rgb(r, g, b)), glow));
+
+        // Выбранная кнопка рисуется последней, поверх соседних.
+        let mut order: Vec<usize> = (0..KEYS.len()).collect();
+        order.sort_by_key(|&i| KEYS[i].0 == self.selected);
+        for i in order {
+            let (b, name, [x, y, w_, h, corner]) = KEYS[i];
+            let rect = Rect::from_min_size(at(x, y), vec2(w_, h));
             // Узкие кнопки Share и Options трудно поймать мышью, расширяем область нажатия.
-            let hit = rect.expand2(vec2((22.0 - rect.width()).max(0.0) / 2.0, 0.0));
-            let r = ui.interact(hit, ui.id().with(b), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let selected = self.selected == *b;
-            r.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, *name));
-            if r.clicked() {
-                self.selected = *b;
+            let area = rect.expand2(vec2((22.0 - w_).max(0.0) / 2.0, 0.0));
+            let chosen = self.selected == b;
+            let r = w::hit(ui, area, b, WidgetInfo::selected(WidgetType::Button, true, chosen, name), corner);
+            if r.clicked() && !chosen {
+                self.selected = b;
+                self.turns += 1;
             }
-            let v = st.state.value(*b);
-            let base = fade(if r.hovered() { KEY_HOVER } else { KEY });
-            let fill = if v > 0 { base.lerp_to_gamma(accent, 0.35 + v as f32 / 255.0 * 0.65) } else { base };
-            let ring = if selected || r.has_focus() { Stroke::new(2.5_f32, fade(INK)) } else { Stroke::NONE };
-            match *shape {
-                Round(_, _, rad) => {
-                    p.circle(rect.center(), rad * k, fill, ring);
-                }
-                Bx(_, _, _, _, rad) => {
-                    p.rect(rect, CornerRadius::same((rad * k) as u8), fill, ring, StrokeKind::Middle);
-                }
-            }
-            let ink = Stroke::new(1.6_f32, fade(INK));
-            let (c, s) = (rect.center(), 5.0 * k);
+            let v = st.state.value(b) as f32 / 255.0;
+            let m = &mut self.motion;
+            let sel = m.on((b, "sel"), chosen, FAST);
+            let press = m.to((b, "press"), v, FAST);
+            let stick = matches!(b, Btn::L3 | Btn::R3);
+            let face = matches!(b, Btn::Triangle | Btn::Cross | Btn::Square | Btn::Circle);
+            let (fill, ink) = match (stick, face) {
+                (true, _) => (pal.stick, pal.on_key),
+                (_, true) => (pal.face, pal.on_face),
+                _ => (pal.key, pal.on_key),
+            };
+            let shade = |rest: Color32, picked: [u8; 3], down: [u8; 3]| {
+                mix(mix(fade(rest), fade(c(picked)), sel), c(down), press)
+            };
+            let fill = shade(w::state(m, &r, c(fill), c(ink)), pal.pri, pal.ter);
+            let ink = shade(c(ink), pal.on_pri, pal.on_ter);
+            let (off, on) = &self.shapes.keys[i];
+            let shape = w::morph(off, on, sel.max(press), 1.0 + 0.06 * press);
+            let o = rect.center();
+            w::blob(&p, o, shape, 0.0, fill);
+
+            let pen = Stroke::new(2.2_f32, ink);
             match b {
                 Btn::Cross => {
-                    p.line_segment([c - vec2(s, s), c + vec2(s, s)], ink);
-                    p.line_segment([c + vec2(-s, s), c + vec2(s, -s)], ink);
+                    p.line_segment([o - vec2(5.0, 5.0), o + vec2(5.0, 5.0)], pen);
+                    p.line_segment([o + vec2(-5.0, 5.0), o + vec2(5.0, -5.0)], pen);
                 }
                 Btn::Circle => {
-                    p.circle_stroke(c, s * 1.1, ink);
+                    p.circle_stroke(o, 6.0, pen);
                 }
                 Btn::Square => {
-                    p.rect_stroke(Rect::from_center_size(c, Vec2::splat(s * 1.9)), 0, ink, StrokeKind::Middle);
+                    p.rect_stroke(Rect::from_center_size(o, Vec2::splat(10.0)), 1.0, pen, StrokeKind::Middle);
                 }
                 Btn::Triangle => {
-                    let tri = vec![c + vec2(0.0, -s * 1.25), c + vec2(s * 1.15, s * 0.8), c + vec2(-s * 1.15, s * 0.8)];
-                    p.add(egui::Shape::closed_line(tri, ink));
+                    let tri = vec![o + vec2(0.0, -6.5), o + vec2(6.3, 4.5), o + vec2(-6.3, 4.5)];
+                    p.add(Shape::closed_line(tri, pen));
                 }
-                Btn::L1 | Btn::R1 | Btn::L2 | Btn::R2 => {
-                    p.text(c, Align2::CENTER_CENTER, name, FontId::proportional(13.0 * k), fade(INK));
-                }
-                Btn::Ps => {
-                    p.text(c, Align2::CENTER_CENTER, name, FontId::proportional(10.0 * k), fade(INK));
+                Btn::L1 | Btn::R1 | Btn::L2 | Btn::R2 | Btn::Ps => {
+                    p.text(o, Align2::CENTER_CENTER, name, bold(12.5), ink);
                 }
                 Btn::L3 | Btn::R3 => {
-                    let (x, y) = if *b == Btn::L3 { (st.state.lx, st.state.ly) } else { (st.state.rx, st.state.ry) };
+                    let (x, y) = if b == Btn::L3 { (st.state.lx, st.state.ly) } else { (st.state.rx, st.state.ry) };
                     let d = (vec2(x as f32, y as f32) - Vec2::splat(127.5)) / 127.5;
-                    p.circle_filled(c + d * 10.0 * k, 19.0 * k, fade(PAD));
+                    let cap = shade(c(pal.cap), pal.on_pri, pal.on_ter);
+                    p.circle_filled(o + d * 10.0 * live, 18.0, cap);
                 }
                 _ => {}
             }
         }
-        p.rect_filled(
-            Rect::from_min_size(at(212.0, 60.0), vec2(96.0, 4.0) * k),
-            2,
-            fade(BG.lerp_to_gamma(accent, glow)),
-        );
     }
 }
-
-fn heading(ui: &mut Ui, text: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(text).size(16.0));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(value).color(DIM)));
-    });
-    ui.add_space(4.0);
-}
-
-fn wide_button(ui: &mut Ui, text: &str) -> Response {
-    ui.add_sized([ui.available_width(), 33.0], Button::new(RichText::new(text).size(14.0)))
-        .on_hover_cursor(CursorIcon::PointingHand)
-}
-
-fn arrow(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-    ui.painter().arrow(r.left_center(), vec2(14.0, 0.0), Stroke::new(1.5_f32, DIM));
-}
-
 /// Контур корпуса из макета, развёрнутый в ломаную.
 fn body_outline() -> Vec<Pos2> {
     #[rustfmt::skip]
@@ -527,45 +860,23 @@ fn crossings(poly: &[Pos2], x: f32) -> Option<(f32, f32)> {
     span
 }
 
-fn setup_style(ctx: &Context) {
-    let mut fonts = FontDefinitions::default();
-    let list = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
-    for (i, f) in ["bahnschrift.ttf", "segoeui.ttf"].into_iter().enumerate() {
-        if let Ok(data) = std::fs::read(format!(r"C:\Windows\Fonts\{f}")) {
-            // Bahnschrift сидит в строке выше середины, сдвигаем вниз.
-            let tweak = FontTweak { y_offset_factor: if i == 0 { 0.1 } else { 0.0 }, ..Default::default() };
-            fonts.font_data.insert(f.into(), Arc::new(FontData::from_owned(data).tweak(tweak)));
-            list.insert(i.min(list.len()), f.into());
-        }
-    }
-    ctx.set_fonts(fonts);
-    ctx.set_theme(Theme::Dark);
-    ctx.send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Dark));
+/// Стиль готовых деталей egui: подсказки, прокрутка, текст.
+fn style(ctx: &Context, pal: &Palette) {
     ctx.all_styles_mut(|s| {
-        for (style, size) in [(TextStyle::Body, 15.0), (TextStyle::Button, 15.0)] {
-            s.text_styles.insert(style, FontId::proportional(size));
-        }
         s.interaction.selectable_labels = false;
-        s.spacing.button_padding = vec2(12.0, 7.0);
-        s.spacing.interact_size.y = 26.0;
-        s.spacing.icon_width = 18.0;
+        s.spacing.scroll = style::ScrollStyle::solid();
         let v = &mut s.visuals;
-        v.panel_fill = BG;
-        v.window_fill = PANEL;
-        v.window_stroke = Stroke::new(1.0_f32, LINE);
-        v.extreme_bg_color = BG;
-        v.slider_trailing_fill = true;
-        let w = &mut v.widgets;
-        for (x, fill) in
-            [(&mut w.inactive, KEY), (&mut w.hovered, KEY_HOVER), (&mut w.active, KEY_HOVER), (&mut w.open, KEY)]
+        v.panel_fill = Color32::TRANSPARENT;
+        v.window_fill = c(pal.menu);
+        v.window_stroke = Stroke::NONE;
+        v.menu_corner_radius = CornerRadius::same(10);
+        v.override_text_color = Some(c(pal.ink));
+        v.extreme_bg_color = c(pal.card);
+        for x in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.noninteractive]
         {
-            x.bg_fill = fill;
-            x.weak_bg_fill = fill;
+            x.bg_fill = c(pal.track);
+            x.fg_stroke.color = c(pal.ink);
             x.bg_stroke = Stroke::NONE;
-            x.fg_stroke = Stroke::new(1.5_f32, INK);
-            x.corner_radius = CornerRadius::same(5);
-            x.expansion = 0.0;
         }
-        w.noninteractive.fg_stroke = Stroke::new(1.0_f32, INK);
     });
 }

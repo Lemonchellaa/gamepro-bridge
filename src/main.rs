@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(feature = "demo")]
+mod demo;
 mod icon;
 mod tray;
 mod ui;
+mod widgets;
 mod window;
 
 use eframe::egui;
@@ -23,6 +26,17 @@ pub struct Shared {
 }
 
 fn main() {
+    #[cfg(feature = "demo")]
+    {
+        run_window(demo::shared(), demo::get("note")).unwrap();
+        std::process::exit(0);
+    }
+    #[cfg(not(feature = "demo"))]
+    app();
+}
+
+#[cfg_attr(feature = "demo", allow(dead_code))]
+fn app() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     log_panics();
     if args.first().is_some_and(|a| a == update::INSTALL_ARG) {
@@ -32,7 +46,9 @@ fn main() {
     if option_env!("GPB_BREAK").is_some() {
         std::process::exit(3);
     }
-    let Some(show) = window::first_instance() else { return };
+    let Some(show) = window::first_instance() else {
+        return;
+    };
     let has = |flag: &str| args.iter().any(|a| a == flag);
     log(&format!("запуск, версия {}", update::version()));
 
@@ -83,7 +99,9 @@ fn run_window(shared: Shared, note: Option<String>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
-            .with_inner_size([940.0, 580.0])
+            .with_inner_size(ui::SIZE * ui::ZOOM)
+            .with_decorations(false)
+            .with_transparent(true)
             .with_resizable(false)
             .with_maximize_button(false)
             .with_icon(egui::IconData { rgba: icon::rgba(64, false), width: 64, height: 64 }),

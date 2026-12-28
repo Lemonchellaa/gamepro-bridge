@@ -1,6 +1,6 @@
 [package]
 name = "gamepro-bridge"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "GamePro GPS13B как геймпад Xbox 360 с вибрацией"
 license = "MIT"
@@ -32,6 +32,7 @@ version = "0.59"
 features = [
     "Win32_Foundation",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Graphics_Dwm",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -46,3 +47,7 @@ features = [
 opt-level = 3
 lto = "thin"
 strip = true
+
+[features]
+# Снимки окна без геймпада: tools/looks.ps1
+demo = []

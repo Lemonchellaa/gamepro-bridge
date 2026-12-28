@@ -45,7 +45,9 @@ impl State {
         if !self.dirty {
             return Ok(());
         }
-        let (Some(report), Some(sock)) = (self.report, self.socket.as_mut()) else { return Ok(()) };
+        let (Some(report), Some(sock)) = (self.report, self.socket.as_mut()) else {
+            return Ok(());
+        };
         if let Some(i) = self.pending.iter().position(|p| p.1 == 1) {
             let (seq, _, len) = self.pending.remove(i).unwrap();
             sock.write_all(&ret_submit(seq, 0, len.min(20), &report[..len.min(20)]))?;

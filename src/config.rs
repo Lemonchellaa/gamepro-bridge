@@ -120,6 +120,8 @@ pub struct Config {
     /// Пульсация подсветки при заряде 30 % и ниже.
     pub low_battery_pulse: bool,
     pub close_to_tray: bool,
+    /// Тёмная тема; `None` — как в Windows.
+    pub dark: Option<bool>,
 }
 
 impl Default for Config {
@@ -131,6 +133,7 @@ impl Default for Config {
             color: [0x4D, 0x8D, 0xFF],
             low_battery_pulse: true,
             close_to_tray: true,
+            dark: None,
         }
     }
 }
@@ -142,7 +145,9 @@ impl Config {
 
     /// Повреждённый файл сохраняется рядом как config.bad.json, настройки берутся по умолчанию.
     pub fn load(path: &Path) -> Self {
-        let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
         let mut c: Self = serde_json::from_str(&text).unwrap_or_else(|_| {
             let _ = std::fs::rename(path, path.with_extension("bad.json"));
             Self::default()

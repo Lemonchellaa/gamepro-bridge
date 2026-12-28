@@ -2,6 +2,7 @@
 
 use std::ptr::null;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0};
+use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
@@ -110,4 +111,24 @@ pub fn finish_close() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
+}
+
+/// Размытый рабочий стол под окном и скруглённые углы. `false`, если Windows так не умеет:
+/// тогда фон окна должен быть сплошным.
+pub fn backdrop(dark: bool) -> bool {
+    let h = find();
+    let set = |attr: i32, value: i32| unsafe {
+        DwmSetWindowAttribute(h, attr as u32, (&value as *const i32).cast(), size_of::<i32>() as u32) >= 0
+    };
+    set(DWMWA_USE_IMMERSIVE_DARK_MODE, dark as i32);
+    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
+    // Рамку в окно не растягиваем: Windows нарисовала бы под нашими кнопками свои.
+    set(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW)
+}
+
+/// Включены ли анимации в настройках Windows.
+pub fn animations() -> bool {
+    let mut on: i32 = 1;
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut on as *mut i32).cast(), 0) };
+    on != 0
 }

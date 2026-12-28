@@ -1,0 +1,111 @@
+//! Сборка `--features demo`: показывает окно в заданном состоянии без геймпада и сохраняет снимок.
+//! Состояние — в `GPB_DEMO`, например `battery=20 motors=200,0 press=Cross color=E09A2B dark=0 out=a.bmp`.
+
+use crate::Shared;
+use gamepro_bridge::config::{Config, Target};
+use gamepro_bridge::ds4::{Btn, Link};
+use gamepro_bridge::engine::{Engine, Status};
+use gamepro_bridge::update::{Phase, Release, Updater};
+use std::sync::{Arc, Mutex};
+
+pub fn get(key: &str) -> Option<String> {
+    let all = std::env::var("GPB_DEMO").unwrap_or_default();
+    all.split_whitespace().find_map(|p| p.strip_prefix(key)?.strip_prefix('=').map(|v| v.replace('_', " ")))
+}
+
+pub fn button(name: &str) -> Btn {
+    *Btn::ALL.iter().find(|b| format!("{b:?}") == name).expect("нет такой кнопки")
+}
+
+pub fn shared() -> Shared {
+    let mut cfg = Config::default();
+    let num = |k: &str| get(k).and_then(|v| v.parse::<u32>().ok());
+    if let Some(v) = get("color") {
+        let n = u32::from_str_radix(&v, 16).unwrap();
+        cfg.color = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+    }
+    cfg.dark = Some(num("dark") != Some(0));
+    cfg.vibration = num("vib").unwrap_or(100) as u16;
+    cfg.deadzone = num("dead").unwrap_or(5) as u8;
+    cfg.low_battery_pulse = num("pulse") != Some(0);
+    cfg.close_to_tray = num("tray") != Some(0);
+    if let Some(b) = get("unmap") {
+        cfg.set_target(button(&b), Target::None);
+    }
+    let mut st = Status { xbox: num("xbox") != Some(0), error: get("error"), ..Default::default() };
+    st.link = match get("link").as_deref() {
+        Some("none") => None,
+        Some("usb") => Some(Link::Usb),
+        _ => Some(Link::Bluetooth),
+    };
+    st.state.battery = num("battery").map(|b| b as u8);
+    st.state.charging = num("charging") == Some(1);
+    for b in get("press").iter().flat_map(|v| v.split(',')) {
+        st.state.set(button(b), true);
+    }
+    if let Some((l, r)) = get("motors").as_deref().and_then(|v| v.split_once(',')) {
+        st.motors = (l.parse().unwrap(), r.parse().unwrap());
+    }
+    let mut release = Release::default();
+    release.version = "0.4.0".into();
+    release.notes = include_str!("../docs/releases/0.2.0.md").into();
+    let phase = match get("phase").as_deref() {
+        Some("new") => Phase::Available(release),
+        Some("load") => Phase::Downloading(release),
+        Some("latest") => Phase::UpToDate,
+        Some("bad") => {
+            Phase::Failed("контрольная сумма не совпала, попробуйте ещё раз немного позже".into(), Some(release))
+        }
+        _ => Phase::Idle,
+    };
+    Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase) }
+}
+
+/// Снимок поверх пёстрых «обоев»; BMP, строки снизу вверх.
+pub fn save(img: &eframe::egui::ColorImage, cfg: &Config) {
+    let [w, h] = img.size;
+    let mut out = Vec::with_capacity(54 + w * h * 4);
+    out.extend(b"BM");
+    for v in [54 + (w * h * 4) as u32, 0, 54, 40, w as u32, h as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+        out.extend(v.to_le_bytes());
+    }
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = img.pixels[y * w + x];
+            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+            let back = [(230.0 - 170.0 * v), 150.0 - 80.0 * v + 40.0 * u, 120.0 + 60.0 * u];
+            let a = 1.0 - p.a() as f32 / 255.0;
+            let q = |c: u8, b: f32| (c as f32 + b * a).min(255.0) as u8;
+            out.extend([q(p.b(), back[2]), q(p.g(), back[1]), q(p.r(), back[0]), 255]);
+        }
+    }
+    let path = get("out").unwrap_or("demo.bmp".into());
+    std::fs::write(&path, out).unwrap();
+    cfg.save(std::path::Path::new(&path).with_extension("json").as_path()).unwrap();
+}
+
+fn points() -> Vec<(f32, f32)> {
+    let all = get("click").unwrap_or_default();
+    all.split(';').filter_map(|p| p.split_once(',')).map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap())).collect()
+}
+
+pub fn length() -> f64 {
+    1.5 + points().len() as f64 * 0.35
+}
+
+pub fn clicks(time: f64, raw: &mut eframe::egui::RawInput) {
+    use eframe::egui::{pos2, Event, Modifiers, PointerButton};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    static STEP: AtomicUsize = AtomicUsize::new(0);
+    let step = STEP.load(Relaxed); // чётный шаг нажимает, нечётный отпускает
+    let list = points();
+    if time < 0.4 + step as f64 * 0.175 || step >= list.len() * 2 {
+        return;
+    }
+    let (x, y) = list[step / 2];
+    let pos = pos2(x, y);
+    let pressed = step.is_multiple_of(2);
+    raw.events.push(Event::PointerMoved(pos));
+    raw.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    STEP.store(step + 1, Relaxed);
+}

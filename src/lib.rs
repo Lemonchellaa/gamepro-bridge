@@ -5,6 +5,8 @@ pub mod hid;
 pub mod hidhide;
 pub mod log;
 pub mod run;
+pub mod shapes;
+pub mod theme;
 pub mod update;
 pub mod usbip;
 pub mod xpad;
