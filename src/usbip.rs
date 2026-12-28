@@ -1,6 +1,6 @@
 //! Виртуальный Xbox 360: USB/IP-сервер на 127.0.0.1, к которому подключается драйвер USBip-win2.
 
-use crate::run::{boost_thread, lock, run};
+use crate::run::{boost_thread, lock, run, Signal};
 use crate::xpad;
 use anyhow::{bail, Context, Result};
 use std::collections::VecDeque;
@@ -61,6 +61,8 @@ impl State {
 struct Shared {
     state: Mutex<State>,
     stop: AtomicBool,
+    /// Срабатывает, когда игра меняет вибрацию.
+    rumbled: Arc<Signal>,
 }
 
 pub struct VirtualPad {
@@ -68,7 +70,7 @@ pub struct VirtualPad {
 }
 
 impl VirtualPad {
-    pub fn plug() -> Result<Self> {
+    pub fn plug(rumbled: Arc<Signal>) -> Result<Self> {
         let exe = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
             .join(r"USBip\usbip.exe");
         if !exe.exists() {
@@ -77,10 +79,11 @@ impl VirtualPad {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port().to_string();
         listener.set_nonblocking(true)?;
-        let pad = Self { shared: Arc::default() };
+        let pad = Self { shared: Arc::new(Shared { rumbled, ..Default::default() }) };
         let shared = pad.shared.clone();
         std::thread::spawn(move || {
-            while !shared.stop.load(Ordering::Relaxed) {
+            // Драйвер подключается один раз (--once), после этого слушать больше некого.
+            while !shared.stop.load(Ordering::Relaxed) && lock(&shared.state).socket.is_none() {
                 match listener.accept() {
                     Ok((s, _)) => {
                         let shared = shared.clone();
@@ -218,6 +221,7 @@ fn serve(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
             st.socket = None;
             st.pending.clear();
             st.rumble = Rumble::default();
+            shared.rumbled.set();
             res
         }
         _ => Ok(()),
@@ -253,6 +257,7 @@ fn urb_loop(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
                 } else {
                     if let Some((big, small)) = xpad::parse_rumble(&data) {
                         st.rumble = Rumble { big, small, at: Some(Instant::now()) };
+                        shared.rumbled.set();
                     }
                     ret_submit(seq, 0, len, &[])
                 };
@@ -300,7 +305,7 @@ mod tests {
         let t = std::thread::spawn(move || serve(srv, &sh));
 
         let mut req = vec![0x01, 0x11, 0x80, 0x03, 0, 0, 0, 0];
-        req.extend([b'1', b'-', b'1']);
+        req.extend(*b"1-1");
         req.resize(40, 0);
         c.write_all(&req).unwrap();
         let mut r = [0u8; 320];

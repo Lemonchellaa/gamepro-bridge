@@ -40,15 +40,14 @@ pub fn fonts(ctx: &Context) {
     add("wide", FontData::from_static(include_bytes!("../assets/fonts/RobotoFlex-Wide.ttf")));
     // Знаки, которых нет в наших начертаниях, например в описании версии.
     let system = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf").map(|d| add("system", FontData::from_owned(d))).is_ok();
-    let rest = f.families[&FontFamily::Proportional].clone();
     for (family, own) in [
         (FontFamily::Proportional, "regular"),
+        (FontFamily::Monospace, "regular"),
         (FontFamily::Name("bold".into()), "bold"),
         (FontFamily::Name("wide".into()), "wide"),
     ] {
         let mut list = vec![own.to_string()];
         list.extend(system.then(|| "system".to_string()));
-        list.extend(rest.iter().cloned());
         f.families.insert(family, list);
     }
     ctx.set_fonts(f);

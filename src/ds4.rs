@@ -162,8 +162,8 @@ pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
             let f = d.get(last + i..last + i + 4)?;
             (f[0] & 0x80 == 0).then(|| Finger {
                 id: f[0],
-                x: f[1] as u16 | (f[2] as u16 & 0x0F) << 8,
-                y: (f[2] >> 4) as u16 | (f[3] as u16) << 4,
+                x: (f[1] as u16 | (f[2] as u16 & 0x0F) << 8).min(1919),
+                y: ((f[2] >> 4) as u16 | (f[3] as u16) << 4).min(941),
             })
         });
     }
@@ -259,6 +259,37 @@ mod tests {
         assert_eq!(s.value(Btn::Triangle), 255);
         assert_eq!(s.value(Btn::Up), 0);
         assert_eq!(s.battery, None);
+    }
+
+    #[test]
+    fn random_reports_never_panic() {
+        let mut x = 1u32;
+        let mut next = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        };
+        let mut mouse = crate::touch::Mouse::default();
+        let rules = crate::touch::Rules { speed: 2.0, tap: true, press: true };
+        let mut held = 0i32;
+        for i in 0..200_000u32 {
+            let mut r: Vec<u8> = (0..next() % 80).map(|_| next()).collect();
+            if let Some(id) = r.first_mut() {
+                *id = if *id < 100 { 0x01 } else { 0x11 };
+            }
+            let link = if next() < 128 { Link::Usb } else { Link::Bluetooth };
+            let Some(s) = parse_input(link, &r) else { continue };
+            assert!(s.battery.is_none_or(|b| b <= 100));
+            for a in mouse.step(s.touch, s.value(Btn::Touch) > 0, rules, i * 3, 3.0) {
+                use crate::touch::Action::*;
+                held += matches!(a, Left(true) | Right(true)) as i32 - matches!(a, Left(false) | Right(false)) as i32;
+                assert!((0..=2).contains(&held), "{held}");
+            }
+        }
+        for _ in mouse.stop() {
+            held -= 1;
+        }
+        // Ни одна кнопка мыши не остаётся зажатой.
+        assert_eq!(held, 0);
     }
 
     #[test]

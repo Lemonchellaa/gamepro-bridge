@@ -16,7 +16,14 @@ use std::time::{Duration, Instant};
 
 /// Размер окна в единицах макета и масштаб макета на экране.
 pub const SIZE: Vec2 = vec2(960.0, 600.0);
-pub const ZOOM: f32 = 0.87;
+const ZOOM: f32 = 0.87;
+
+pub fn zoom() -> f32 {
+    #[cfg(feature = "demo")]
+    return ZOOM * crate::demo::scale();
+    #[cfg(not(feature = "demo"))]
+    ZOOM
+}
 
 const COLORS: [(&str, [u8; 3]); 12] = [
     ("Красный", [0xE5, 0x53, 0x4B]),
@@ -122,6 +129,7 @@ pub struct App {
     to: Palette,
     /// Ход смены палитры от 0 до 1.
     recolor: Spring,
+    styled: bool,
     /// Сколько раз повернулась большая фигура.
     turns: u32,
     spin: [f32; 2],
@@ -136,7 +144,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, shared: Shared, note: Option<String>) -> Self {
         let ctx = &cc.egui_ctx;
         w::fonts(ctx);
-        ctx.set_zoom_factor(ZOOM);
+        ctx.set_zoom_factor(zoom());
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let cfg = lock(&shared.engine).config();
         let dark = cfg.dark.unwrap_or(ctx.system_theme() != Some(Theme::Light));
@@ -161,6 +169,7 @@ impl App {
             from: pal,
             to: pal,
             recolor: Spring::at(1.0),
+            styled: false,
             turns: 0,
             spin: [0.0; 2],
             dark,
@@ -209,8 +218,11 @@ impl App {
         } else if self.recolor.x != 1.0 {
             self.motion.moving |= self.recolor.step(1.0, COLOR, self.motion.dt);
         }
-        self.pal = self.from.lerp(&self.to, self.recolor.x);
-        style(ctx, &self.pal);
+        let pal = self.from.lerp(&self.to, self.recolor.x);
+        if pal != self.pal || !self.styled {
+            (self.pal, self.styled) = (pal, true);
+            style(ctx, &pal);
+        }
     }
 }
 
@@ -222,7 +234,7 @@ fn watch(ctx: Context, shared: Shared, alive: Weak<()>) {
         while alive.strong_count() > 0 {
             std::thread::sleep(Duration::from_millis(33));
             let new = look();
-            if new.1 != last.1 || new.0.differs(&last.0) {
+            if (new.1 != last.1 || new.0.differs(&last.0)) && !window::minimized() {
                 last = new;
                 ctx.request_repaint();
             }
@@ -288,21 +300,25 @@ impl eframe::App for App {
                 })
             });
             if let Some(img) = shot {
-                crate::demo::save(&img, &self.cfg);
-                std::process::exit(0);
+                if crate::demo::save(&img, &self.cfg) {
+                    std::process::exit(0);
+                }
             }
-            if ctx.input(|i| i.time) > crate::demo::length() && crate::demo::get("out").is_some() {
+            if crate::demo::due(ctx.input(|i| i.time)) {
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             }
         }
         if self.unsaved && !ctx.input(|i| i.pointer.any_down()) {
             self.save();
         }
-        let glow = status.link.is_some() && self.cfg.light_moves(status.state.battery, status.state.charging);
+        let light = status.link.and(self.cfg.light_frame(status.state.battery, status.state.charging));
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            return; // свёрнутое окно никто не видит, Windows попросит кадр сама
+        }
         if self.motion.moving || (status.motors != (0, 0) && self.motion.enabled) {
             ctx.request_repaint();
-        } else if glow || self.testing.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+        } else if let Some(t) = light.or(self.testing.map(|_| Duration::from_millis(50))) {
+            ctx.request_repaint_after(t);
         }
     }
 

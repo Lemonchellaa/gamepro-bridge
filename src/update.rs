@@ -188,8 +188,12 @@ impl Updater {
             std::thread::sleep(FIRST_CHECK);
             if let Ok(exe) = std::env::current_exe() {
                 // К этому времени программа, которая ставила обновление, уже закончила.
-                let _ = std::fs::remove_file(new_path(&exe));
-                let _ = std::fs::remove_file(old_path(&exe));
+                // Но если уже ставится следующее, его файлы не трогаем.
+                let phase = lock(&u.phase);
+                if !matches!(*phase, Phase::Downloading(_) | Phase::Restarting) {
+                    let _ = std::fs::remove_file(new_path(&exe));
+                    let _ = std::fs::remove_file(old_path(&exe));
+                }
             }
             loop {
                 u.check(false);

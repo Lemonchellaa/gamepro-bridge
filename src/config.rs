@@ -163,7 +163,8 @@ impl Config {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let mut c: Self = serde_json::from_str(&text).unwrap_or_else(|_| {
+        // Блокнот может добавить метку BOM.
+        let mut c = Self::parse(text.trim_start_matches('\u{feff}')).unwrap_or_else(|| {
             let _ = std::fs::rename(path, path.with_extension("bad.json"));
             Self::default()
         });
@@ -173,6 +174,24 @@ impl Config {
         c.light_speed = c.light_speed.min(100);
         c.touch_speed = c.touch_speed.clamp(25, 200);
         c
+    }
+
+    /// Непонятные значения (опечатка, файл более новой версии) остаются по умолчанию, остальные читаются.
+    fn parse(text: &str) -> Option<Self> {
+        if let Ok(c) = serde_json::from_str(text) {
+            return Some(c);
+        }
+        let serde_json::Value::Object(fields) = serde_json::from_str(text).ok()? else {
+            return None;
+        };
+        let mut good = serde_json::Map::new();
+        for (k, v) in fields {
+            let one = serde_json::Map::from_iter([(k.clone(), v.clone())]);
+            if serde_json::from_value::<Self>(one.into()).is_ok() {
+                good.insert(k, v);
+            }
+        }
+        serde_json::from_value(good.into()).ok()
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -305,6 +324,9 @@ mod tests {
         // Файл прежней версии без новых полей и со значением вне границ.
         std::fs::write(&p, r#"{"deadzone": 12, "touch_speed": 9000}"#).unwrap();
         assert_eq!(Config::load(&p), Config { deadzone: 12, touch_speed: 200, ..Default::default() });
+        // Метка BOM и режим из будущей версии: теряется только он.
+        std::fs::write(&p, "\u{feff}{\"deadzone\": 12, \"effect\": \"Disco\", \"vibration\": 70}").unwrap();
+        assert_eq!(Config::load(&p), Config { deadzone: 12, vibration: 70, ..Default::default() });
         std::fs::write(&p, "{oops").unwrap();
         assert_eq!(Config::load(&p), Config::default());
         assert!(dir.join("config.bad.json").exists());

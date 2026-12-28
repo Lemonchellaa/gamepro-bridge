@@ -1,8 +1,10 @@
 //! Доступ к геймпаду через Win32 HID.
 
 use crate::ds4::Link;
+use crate::run::lock;
 use std::io;
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
@@ -25,6 +27,9 @@ impl Drop for Handle {
 
 pub struct Pad {
     file: Handle,
+    /// События ожидания: создавать их на каждый из сотен отчётов в секунду накладно.
+    reading: Mutex<Handle>,
+    writing: Mutex<Handle>,
     pub link: Link,
     pub path: String,
     pub input_len: usize,
@@ -115,8 +120,17 @@ fn open(path: &str) -> io::Result<Option<Pad>> {
         }
         HidD_SetNumInputBuffers(h, 3); // меньше очередь — меньше задержка
         let link = if path.contains("{00001124") { Link::Bluetooth } else { Link::Usb };
+        let event = || {
+            let e = CreateEventW(null(), 1, 0, null());
+            if e.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Mutex::new(Handle(e)))
+        };
         Ok(Some(Pad {
             file,
+            reading: event()?,
+            writing: event()?,
             link,
             path: path.into(),
             input_len: caps.InputReportByteLength as usize,
@@ -138,11 +152,13 @@ impl Pad {
 
     /// `Ok(0)` — за отведённое время данных не было.
     pub fn read(&self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
-        self.transfer(timeout, |h, ov| unsafe { ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, null_mut(), ov) })
+        self.transfer(&self.reading, timeout, |h, ov| unsafe {
+            ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, null_mut(), ov)
+        })
     }
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
-        let n = self.transfer(Duration::from_millis(500), |h, ov| unsafe {
+        let n = self.transfer(&self.writing, Duration::from_millis(500), |h, ov| unsafe {
             WriteFile(h, data.as_ptr(), data.len() as u32, null_mut(), ov)
         })?;
         if n == 0 {
@@ -160,13 +176,14 @@ impl Pad {
         }
     }
 
-    fn transfer(&self, timeout: Duration, start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> BOOL) -> io::Result<usize> {
+    fn transfer(
+        &self,
+        event: &Mutex<Handle>,
+        timeout: Duration,
+        start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> BOOL,
+    ) -> io::Result<usize> {
+        let event = lock(event);
         unsafe {
-            let event = CreateEventW(null(), 1, 0, null());
-            if event.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let event = Handle(event);
             let mut ov: OVERLAPPED = std::mem::zeroed();
             ov.hEvent = event.0;
             if start(self.file.0, &mut ov) == 0 && GetLastError() != ERROR_IO_PENDING {

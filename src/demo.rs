@@ -7,6 +7,7 @@ use gamepro_bridge::ds4::{Btn, Finger, Link};
 use gamepro_bridge::engine::{Engine, Status};
 use gamepro_bridge::light::Effect;
 use gamepro_bridge::update::{Phase, Release, Updater};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 pub fn get(key: &str) -> Option<String> {
@@ -55,8 +56,8 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.4.0".into();
-    release.notes = include_str!("../docs/releases/0.2.0.md").into();
+    release.version = "0.5.0".into();
+    release.notes = include_str!("../docs/releases/0.4.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),
@@ -69,8 +70,32 @@ pub fn shared() -> Shared {
     Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase) }
 }
 
-/// Снимок поверх пёстрых «обоев»; BMP, строки снизу вверх.
-pub fn save(img: &eframe::egui::ColorImage, cfg: &Config) {
+fn number(key: &str) -> Option<f64> {
+    get(key).and_then(|v| v.parse().ok())
+}
+
+/// `scale=2` — вдвое более чёткий снимок.
+pub fn scale() -> f32 {
+    number("scale").unwrap_or(1.0) as f32
+}
+
+static SAVED: AtomicUsize = AtomicUsize::new(0);
+
+/// Пора ли снимать: один раз или `frames=N` кадров через каждые `every` секунд.
+pub fn due(time: f64) -> bool {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let n = ASKED.load(Relaxed);
+    let ready = get("out").is_some()
+        && n < number("frames").unwrap_or(1.0) as usize
+        && time > length() + n as f64 * number("every").unwrap_or(0.05);
+    if ready {
+        ASKED.store(n + 1, Relaxed);
+    }
+    ready
+}
+
+/// Снимок поверх пёстрых «обоев»; BMP, строки снизу вверх. `true` — последний.
+pub fn save(img: &eframe::egui::ColorImage, cfg: &Config) -> bool {
     let [w, h] = img.size;
     let mut out = Vec::with_capacity(54 + w * h * 4);
     out.extend(b"BM");
@@ -87,9 +112,15 @@ pub fn save(img: &eframe::egui::ColorImage, cfg: &Config) {
             out.extend([q(p.b(), back[2]), q(p.g(), back[1]), q(p.r(), back[0]), 255]);
         }
     }
-    let path = get("out").unwrap_or("demo.bmp".into());
+    let n = SAVED.fetch_add(1, Relaxed);
+    let frames = number("frames").unwrap_or(1.0) as usize;
+    let mut path = get("out").unwrap_or("demo.bmp".into());
+    if frames > 1 {
+        path = path.replace(".bmp", &format!("-{n:03}.bmp"));
+    }
     std::fs::write(&path, out).unwrap();
     cfg.save(std::path::Path::new(&path).with_extension("json").as_path()).unwrap();
+    n + 1 >= frames
 }
 
 fn points() -> Vec<(f32, f32)> {
@@ -103,7 +134,6 @@ pub fn length() -> f64 {
 
 pub fn clicks(time: f64, raw: &mut eframe::egui::RawInput) {
     use eframe::egui::{pos2, Event, Modifiers, PointerButton};
-    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     static STEP: AtomicUsize = AtomicUsize::new(0);
     let step = STEP.load(Relaxed); // чётный шаг нажимает, нечётный отпускает
     let list = points();

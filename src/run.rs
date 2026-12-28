@@ -5,7 +5,7 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -58,6 +58,27 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Будит поток, который ждёт изменений, вместо постоянного опроса.
+#[derive(Default)]
+pub struct Signal {
+    on: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl Signal {
+    pub fn set(&self) {
+        *lock(&self.on) = true;
+        self.cv.notify_one();
+    }
+
+    /// Возвращается по сигналу или через `time`. Сигнал, пришедший до вызова, не теряется.
+    pub fn wait(&self, time: Duration) {
+        let on = lock(&self.on);
+        let (mut on, _) = self.cv.wait_timeout_while(on, time, |on| !*on).unwrap_or_else(|e| e.into_inner());
+        *on = false;
+    }
+}
+
 /// Поток, передающий нажатия, не должен ждать, пока игра занимает процессор.
 pub fn boost_thread() {
     use windows_sys::Win32::System::Threading::*;
@@ -77,6 +98,23 @@ mod tests {
             Duration::from_secs(20),
         );
         assert!(out.unwrap().len() > 200_000);
+    }
+
+    #[test]
+    fn signal_is_not_lost_and_wakes_at_once() {
+        let s = std::sync::Arc::new(Signal::default());
+        let t = Instant::now();
+        s.set();
+        s.wait(Duration::from_secs(5));
+        let other = s.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            other.set();
+        });
+        s.wait(Duration::from_secs(5));
+        assert!(t.elapsed() < Duration::from_secs(2));
+        s.wait(Duration::from_millis(30));
+        assert!(t.elapsed() >= Duration::from_millis(70));
     }
 
     #[test]

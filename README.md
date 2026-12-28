@@ -41,7 +41,7 @@ cargo build --release
 Выпуск версии: поднять `version` в `Cargo.toml`, описать изменения в `docs/releases`, сделать коммит и запустить
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.4.1.md
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.4.2.md
 ```
 
 ## Диагностика

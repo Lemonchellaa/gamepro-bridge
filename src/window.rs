@@ -3,7 +3,7 @@
 use std::ptr::null;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0};
 use windows_sys::Win32::Graphics::Dwm::*;
-use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
+use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
@@ -73,6 +73,12 @@ pub fn reveal() -> bool {
     true
 }
 
+/// Свёрнуто ли окно: тогда рисовать незачем.
+pub fn minimized() -> bool {
+    let h = find();
+    !h.is_null() && unsafe { IsIconic(h) != 0 }
+}
+
 fn autostart_command() -> std::io::Result<String> {
     Ok(format!("\"{}\" {TRAY_ARG}", std::env::current_exe()?.display()))
 }
@@ -106,10 +112,12 @@ pub fn finish_close() {
                 DispatchMessageW(&m);
             }
             if find().is_null() {
-                return;
+                break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        // Драйвер видеокарты остаётся загруженным; его память до следующего открытия не нужна, отдаём её Windows.
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }
 

@@ -99,7 +99,7 @@ fn run_window(shared: Shared, note: Option<String>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
-            .with_inner_size(ui::SIZE * ui::ZOOM)
+            .with_inner_size(ui::SIZE * ui::zoom())
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)

@@ -5,13 +5,13 @@ use crate::config::Config;
 use crate::ds4::{build_output, parse_input, Btn, Link, Output, PadState};
 use crate::light::{clock, Now};
 use crate::log::log;
-use crate::run::{boost_thread, lock};
+use crate::run::{boost_thread, lock, Signal};
 use crate::touch::{self, Mouse};
 use crate::usbip::VirtualPad;
 use crate::{hid, hidhide};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,14 @@ const RUMBLE_TIMEOUT: Duration = Duration::from_secs(10);
 const STALE: Duration = Duration::from_millis(500);
 /// Как часто повторять запуск HidHideCLI и подключение USBip после неудачи.
 const RETRY: Duration = Duration::from_secs(10);
+/// Смена цвета не чаще 25 раз в секунду: Bluetooth нужен кнопкам.
+const LIGHT_STEP: Duration = Duration::from_millis(40);
+/// Вибрация уходит почти сразу, но не чаще этого.
+const MOTOR_STEP: Duration = Duration::from_millis(8);
+/// Работающие моторы напоминаем: DS4 сам гасит долгую вибрацию.
+const MOTOR_REPEAT: Duration = Duration::from_secs(1);
+/// Как часто проверять остальное (заряд, зависшая вибрация), если сигналов нет.
+const IDLE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motor {
@@ -44,7 +52,7 @@ impl Status {
     pub fn differs(&self, old: &Self) -> bool {
         let (a, b) = (&self.state, &old.state);
         let axes = |s: &PadState| [s.lx, s.ly, s.rx, s.ry, s.l2, s.r2];
-        let still = |s: &PadState| PadState { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, ..s.clone() };
+        let still = |s: &PadState| PadState { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, ..*s };
         axes(a).iter().zip(axes(b)).any(|(x, y)| x.abs_diff(y) > 2)
             || still(a) != still(b)
             || (self.link, self.xbox, self.motors) != (old.link, old.xbox, old.motors)
@@ -59,6 +67,8 @@ struct Shared {
     test: Mutex<Option<(Motor, Instant)>>,
     virt: Mutex<Option<VirtualPad>>,
     battery: Mutex<Battery>,
+    /// Пора пересчитать вибрацию и свет.
+    wake: Arc<Signal>,
     stop: AtomicBool,
 }
 
@@ -91,10 +101,12 @@ impl Engine {
 
     pub fn set_config(&self, c: &Config) {
         *lock(&self.shared.cfg) = c.clone();
+        self.shared.wake.set();
     }
 
     pub fn test_motor(&self, m: Motor) {
         *lock(&self.shared.test) = Some((m, Instant::now() + Duration::from_millis(900)));
+        self.shared.wake.set();
     }
 
     /// Останавливает моторы и отключает виртуальный геймпад.
@@ -109,6 +121,19 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Сколько выждать после прошлой отправки `old`, прежде чем слать `new`; `None` — слать нечего.
+fn pause_before(old: Output, new: Output) -> Option<Duration> {
+    if (old.big, old.small) != (new.big, new.small) {
+        Some(MOTOR_STEP)
+    } else if old.rgb != new.rgb {
+        Some(LIGHT_STEP)
+    } else if (new.big | new.small) != 0 {
+        Some(MOTOR_REPEAT)
+    } else {
+        None
     }
 }
 
@@ -170,7 +195,7 @@ impl Shared {
         if !lock(&self.virt).as_ref().is_some_and(VirtualPad::connected) {
             *lock(&self.virt) = None;
             lock(&self.status).xbox = false;
-            let r = VirtualPad::plug();
+            let r = VirtualPad::plug(self.wake.clone());
             let error = r.as_ref().err().map(|e| format!("{e:#}"));
             let mut st = lock(&self.status);
             if error.is_none() || st.error != error {
@@ -189,6 +214,8 @@ impl Shared {
         boost_thread();
         pad.enable_full_reports();
         let done = Arc::new(AtomicBool::new(false));
+        // Пока отправитель жив, геймпад подключён; его удаление сразу будит поток.
+        let (alive, gone) = mpsc::channel::<()>();
         let threads = [
             {
                 let (me, pad, done) = (self.clone(), pad.clone(), done.clone());
@@ -196,14 +223,11 @@ impl Shared {
             },
             {
                 // Отдельный поток: подключение через USBip не должно задерживать чтение.
-                let (me, done) = (self.clone(), done.clone());
-                std::thread::spawn(move || {
-                    while !done.load(Ordering::Relaxed) {
-                        let pause = if me.ensure_virtual() { Duration::from_secs(2) } else { RETRY };
-                        let until = Instant::now() + pause;
-                        while !done.load(Ordering::Relaxed) && Instant::now() < until {
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
+                let me = self.clone();
+                std::thread::spawn(move || loop {
+                    let pause = if me.ensure_virtual() { Duration::from_secs(2) } else { RETRY };
+                    if gone.recv_timeout(pause) != Err(mpsc::RecvTimeoutError::Timeout) {
+                        break;
                     }
                 })
             },
@@ -251,6 +275,8 @@ impl Shared {
         touch::send(&mouse.stop());
         self.apply(PadState::default(), pad.link);
         done.store(true, Ordering::Relaxed);
+        self.wake.set();
+        drop(alive);
         for t in threads {
             let _ = t.join();
         }
@@ -272,44 +298,77 @@ impl Shared {
         }
     }
 
-    fn wanted_output(&self) -> Output {
+    /// Что сейчас отправить геймпаду и через сколько это может измениться без сигнала.
+    fn wanted_output(&self) -> (Output, Duration) {
         let r = lock(&self.virt).as_ref().map(VirtualPad::rumble).unwrap_or_default();
         let live = r.at.is_some_and(|t| t.elapsed() < RUMBLE_TIMEOUT);
         let (mut big, mut small) = if live { (r.big, r.small) } else { (0, 0) };
-        match *lock(&self.test) {
-            Some((Motor::Left, t)) if Instant::now() < t => (big, small) = (255, 0),
-            Some((Motor::Right, t)) if Instant::now() < t => (big, small) = (0, 255),
-            _ => {}
+        let mut next = IDLE;
+        let test = *lock(&self.test);
+        if let Some((motor, left)) = test.and_then(|(m, t)| Some((m, t.checked_duration_since(Instant::now())?))) {
+            (big, small) = if motor == Motor::Left { (255, 0) } else { (0, 255) };
+            next = next.min(left);
         }
         let pad = lock(&self.status).state;
         let c = lock(&self.cfg);
         let (big, small) = (c.motor(big), c.motor(small));
         let now = Now { battery: pad.battery, charging: pad.charging, power: big.max(small), time: clock() };
-        Output { big, small, rgb: c.led(now) }
+        if c.light_moves(pad.battery, pad.charging) {
+            next = next.min(LIGHT_STEP);
+        }
+        (Output { big, small, rgb: c.led(now) }, next)
     }
 
     fn output_loop(&self, pad: &hid::Pad, done: &AtomicBool) {
         let mut sent: Option<(Output, Instant)> = None;
         while !done.load(Ordering::Relaxed) {
-            let o = self.wanted_output();
-            // Работающие моторы напоминаем раз в секунду: DS4 сам гасит долгую вибрацию.
-            // Вибрация уходит сразу, а смена цвета не чаще 25 раз в секунду: Bluetooth нужен кнопкам.
-            let due = sent.is_none_or(|(p, t)| {
-                let age = t.elapsed().as_millis();
-                let motors = (p.big, p.small) != (o.big, o.small);
-                motors || (p.rgb != o.rgb && age >= 40) || ((o.big | o.small) != 0 && age > 1000)
-            });
-            if due {
-                if pad.write(&build_output(pad.link, o)).is_ok() {
-                    sent = Some((o, Instant::now()));
-                    lock(&self.status).motors = (o.big, o.small);
-                } else {
-                    std::thread::sleep(Duration::from_millis(200));
+            let (o, mut next) = self.wanted_output();
+            let wait =
+                sent.map_or(Some(Duration::ZERO), |(p, t)| pause_before(p, o).map(|w| w.saturating_sub(t.elapsed())));
+            match wait {
+                Some(Duration::ZERO) => {
+                    if pad.write(&build_output(pad.link, o)).is_ok() {
+                        sent = Some((o, Instant::now()));
+                        lock(&self.status).motors = (o.big, o.small);
+                    } else {
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
                 }
+                Some(w) => next = next.min(w),
+                None => {}
             }
-            std::thread::sleep(Duration::from_millis(8));
+            self.wake.wait(next.max(Duration::from_millis(1)));
         }
         let rgb = lock(&self.cfg).led(Now::default());
         let _ = pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_sent_only_when_needed() {
+        let still = Output { rgb: [1, 2, 3], ..Default::default() };
+        let buzz = Output { big: 9, ..still };
+        assert_eq!(pause_before(still, still), None);
+        assert_eq!(pause_before(still, Output { rgb: [9, 9, 9], ..still }), Some(LIGHT_STEP));
+        assert_eq!(pause_before(buzz, buzz), Some(MOTOR_REPEAT));
+        // Остановка мотора важнее цвета.
+        assert_eq!(pause_before(buzz, Output { rgb: [9, 9, 9], ..still }), Some(MOTOR_STEP));
+    }
+
+    #[test]
+    fn next_look_depends_on_what_is_going_on() {
+        let s = Shared::default();
+        assert_eq!(s.wanted_output().1, IDLE);
+        lock(&s.cfg).effect = crate::light::Effect::Rainbow;
+        assert_eq!(s.wanted_output().1, LIGHT_STEP);
+        *lock(&s.test) = Some((Motor::Right, Instant::now() + Duration::from_millis(20)));
+        let (o, next) = s.wanted_output();
+        assert!((o.big, o.small) == (0, 255) && next <= Duration::from_millis(20));
+        *lock(&s.test) = Some((Motor::Right, Instant::now() - Duration::from_millis(20)));
+        assert_eq!(s.wanted_output().0.small, 0);
     }
 }

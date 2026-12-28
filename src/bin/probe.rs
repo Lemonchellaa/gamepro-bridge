@@ -130,7 +130,7 @@ fn vibrate(i: u32, left: u16, right: u16) -> u32 {
 /// Виртуальный Xbox 360 без настоящего геймпада: кнопки и вибрация через XInput.
 fn xbox() -> anyhow::Result<()> {
     let before = [0, 1, 2, 3].map(|i| xinput(i).is_some());
-    let v = VirtualPad::plug()?;
+    let v = VirtualPad::plug(Default::default())?;
     let i = xinput_slot(before)?;
     println!("XInput слот {i}");
     let mut fails = 0;

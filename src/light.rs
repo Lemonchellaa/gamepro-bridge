@@ -4,7 +4,7 @@ use crate::config::Config;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const LOW_BATTERY: u8 = 30;
 /// Период пульсации при низком заряде, секунды.
@@ -96,26 +96,43 @@ impl Config {
         self.effect != Effect::Off && (self.effect.moves() || self.low(battery, charging))
     }
 
+    /// Полных кругов эффекта за час; целое число, чтобы не было скачка, когда часы идут на новый круг.
+    fn turns(&self) -> f32 {
+        let rate = self.light_speed as f32 / 100.0;
+        let (slow, fast) = if self.effect == Effect::Rainbow { (30.0, 2.0) } else { (8.0, 1.2) };
+        (3600.0 * (1.0 / slow + (1.0 / fast - 1.0 / slow) * rate * rate)).round()
+    }
+
+    /// Как часто перерисовывать свет в окне: медленному эффекту хватает редких кадров.
+    pub fn light_frame(&self, battery: Option<u8>, charging: bool) -> Option<Duration> {
+        if !self.light_moves(battery, charging) {
+            return None;
+        }
+        let mut period = f32::MAX;
+        if self.effect.moves() {
+            period = 3600.0 / self.turns();
+        }
+        if self.low(battery, charging) {
+            period = period.min(PULSE_PERIOD);
+        }
+        Some(Duration::from_secs_f32((period / 60.0).clamp(0.04, 0.1)))
+    }
+
     /// Цвет подсветки (как на экране) и яркость 0–1.
     pub fn light(&self, now: Now) -> ([u8; 3], f32) {
-        let rate = self.light_speed as f32 / 100.0;
-        // Частоты кратны 1/3600 Гц, чтобы не было скачка, когда часы идут на новый круг.
-        let phase = |slow: f32, fast: f32| {
-            let turns = (3600.0 * (1.0 / slow + (1.0 / fast - 1.0 / slow) * rate * rate)).round();
-            (now.time / 3600.0 * turns).fract()
-        };
+        let phase = (now.time / 3600.0 * self.turns()).fract();
         let mut color = self.color;
         let mut k = match self.effect {
             Effect::Off => return (color, 0.0),
             Effect::Breath => {
-                let wave = 0.5 + 0.5 * (phase(8.0, 1.2) * TAU).cos();
+                let wave = 0.5 + 0.5 * (phase * TAU).cos();
                 0.05 + 0.95 * wave * wave
             }
             Effect::Rumble => 0.12 + 0.88 * now.power as f32 / 255.0,
             _ => 1.0,
         };
         match (self.effect, now.battery) {
-            (Effect::Rainbow, _) => color = wheel(phase(30.0, 2.0)),
+            (Effect::Rainbow, _) => color = wheel(phase),
             (Effect::Battery, Some(b)) => color = wheel(b.saturating_sub(10).min(80) as f32 / 80.0 / 3.0),
             _ => {}
         }
