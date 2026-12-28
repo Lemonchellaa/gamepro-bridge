@@ -185,3 +185,38 @@ impl Pad {
         }
     }
 }
+
+impl Pad {
+    /// Номера и длины отчётов, которые геймпад сам объявил: (вид, номер, байт данных).
+    pub fn reports(&self) -> Vec<(&'static str, u8, u32)> {
+        let mut out = Vec::new();
+        unsafe {
+            let mut pre = std::mem::zeroed();
+            if HidD_GetPreparsedData(self.file.0, &mut pre) == 0 {
+                return out;
+            }
+            for (name, kind) in [("вход", HidP_Input), ("выход", HidP_Output), ("настройка", HidP_Feature)]
+            {
+                let mut n = 128u16;
+                let mut caps: Vec<HIDP_VALUE_CAPS> = vec![std::mem::zeroed(); n as usize];
+                HidP_GetValueCaps(kind, caps.as_mut_ptr(), &mut n, pre);
+                for c in &caps[..n as usize] {
+                    let bytes = c.BitSize as u32 * c.ReportCount as u32 / 8;
+                    match out.iter_mut().find(|(k, id, _)| *k == name && *id == c.ReportID) {
+                        Some(x) => x.2 += bytes,
+                        None => out.push((name, c.ReportID, bytes)),
+                    }
+                }
+            }
+            HidD_FreePreparsedData(pre);
+        }
+        out
+    }
+
+    /// Читает отчёт настройки, ничего не меняя.
+    pub fn feature(&self, id: u8, len: usize) -> Option<Vec<u8>> {
+        let mut b = vec![0u8; len];
+        b[0] = id;
+        (unsafe { HidD_GetFeature(self.file.0, b.as_mut_ptr() as _, len as u32) } != 0).then_some(b)
+    }
+}

@@ -6,6 +6,7 @@ use eframe::egui::*;
 use gamepro_bridge::config::{default_target, Config, Target};
 use gamepro_bridge::ds4::{Btn, Link};
 use gamepro_bridge::engine::{Motor, Status};
+use gamepro_bridge::light::{clock, hue_color, hue_of, Effect, Now};
 use gamepro_bridge::run::lock;
 use gamepro_bridge::shapes::{cookie, rounded, Radii, Spring, COLOR, FAST, SLOW};
 use gamepro_bridge::theme::Palette;
@@ -17,14 +18,27 @@ use std::time::{Duration, Instant};
 pub const SIZE: Vec2 = vec2(960.0, 600.0);
 pub const ZOOM: f32 = 0.87;
 
-const COLORS: [(&str, [u8; 3]); 6] = [
-    ("Синий", [0x4D, 0x8D, 0xFF]),
-    ("Бирюзовый", [0x22, 0xB8, 0xB0]),
-    ("Зелёный", [0x4F, 0xB3, 0x5A]),
-    ("Янтарный", [0xE0, 0x9A, 0x2B]),
+const COLORS: [(&str, [u8; 3]); 12] = [
     ("Красный", [0xE5, 0x53, 0x4B]),
+    ("Оранжевый", [0xEF, 0x7A, 0x3A]),
+    ("Янтарный", [0xE0, 0x9A, 0x2B]),
+    ("Жёлтый", [0xE8, 0xC9, 0x3A]),
+    ("Салатовый", [0x9C, 0xCB, 0x3B]),
+    ("Зелёный", [0x4F, 0xB3, 0x5A]),
+    ("Бирюзовый", [0x22, 0xB8, 0xB0]),
+    ("Голубой", [0x45, 0xB7, 0xF0]),
+    ("Синий", [0x4D, 0x8D, 0xFF]),
+    ("Фиолетовый", [0x9F, 0x5B, 0xF0]),
     ("Розовый", [0xD7, 0x65, 0xB4]),
+    ("Белый", [0xF2, 0xF4, 0xF8]),
 ];
+
+/// Окошко с подробными настройками.
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Light,
+    Touch,
+}
 
 /// Левый верхний угол рисунка геймпада (520×318) в окне.
 const PAD: Vec2 = vec2(48.0, 114.0);
@@ -80,8 +94,8 @@ impl Shapes {
             outline: body_outline(),
             keys: keys.collect(),
             big: cookie(N, 12, 186.0, 0.028),
-            dot: cookie(N, 8, 18.0, 0.0),
-            dot_on: cookie(N, 8, 23.0, 0.055),
+            dot: cookie(N, 8, 15.0, 0.0),
+            dot_on: cookie(N, 8, 19.5, 0.055),
             motors: [cookie(N, 9, 22.0, 0.045), cookie(N, 7, 15.0, 0.065)],
         }
     }
@@ -91,6 +105,7 @@ pub struct App {
     shared: Shared,
     /// Открыто окошко «Что нового».
     show_notes: bool,
+    panel: Option<Panel>,
     /// Открыт выбор кнопки Xbox.
     choosing: bool,
     cfg: Config,
@@ -132,6 +147,7 @@ impl App {
         let mut app = Self {
             shared,
             show_notes: false,
+            panel: None,
             choosing: false,
             cfg,
             unsaved: false,
@@ -163,6 +179,11 @@ impl App {
         self.selected = get("sel").map_or(Btn::Cross, |b| button(&b));
         self.choosing = get("open").as_deref() == Some("menu");
         self.show_notes = get("open").as_deref() == Some("notes");
+        self.panel = match get("open").as_deref() {
+            Some("light") => Some(Panel::Light),
+            Some("touch") => Some(Panel::Touch),
+            _ => None,
+        };
         self.autostart = get("auto").as_deref() != Some("0");
     }
 
@@ -243,6 +264,11 @@ impl eframe::App for App {
             self.settings(ui, &status);
         });
         self.target_menu(ctx);
+        match self.panel {
+            Some(Panel::Light) => self.light_panel(ctx),
+            Some(Panel::Touch) => self.touch_panel(ctx),
+            None => {}
+        }
         if let (true, Some(r)) = (self.show_notes, self.shared.updater.available()) {
             self.notes_window(ctx, &r);
         }
@@ -272,7 +298,7 @@ impl eframe::App for App {
         if self.unsaved && !ctx.input(|i| i.pointer.any_down()) {
             self.save();
         }
-        let glow = self.cfg.pulse(status.state.battery, status.state.charging, 1.0) < 1.0;
+        let glow = status.link.is_some() && self.cfg.light_moves(status.state.battery, status.state.charging);
         if self.motion.moving || (status.motors != (0, 0) && self.motion.enabled) {
             ctx.request_repaint();
         } else if glow || self.testing.is_some() {
@@ -460,14 +486,19 @@ impl App {
         let pal = self.pal;
         let card = Rect::from_min_max(pos2(16.0, 448.0), pos2(600.0, 584.0));
         ui.painter().rect_filled(card, 28.0, self.card());
-        let t = ui.painter().text(pos2(40.0, 484.0), Align2::LEFT_CENTER, "Подсветка", bold(16.0), c(pal.ink));
+        let t = ui.painter().text(pos2(40.0, 474.0), Align2::LEFT_CENTER, "Подсветка", bold(16.0), c(pal.ink));
         let name = COLORS.iter().find(|x| x.1 == self.cfg.color).map_or("Свой цвет", |x| x.0);
-        ui.painter().text(pos2(t.right() + 10.0, 484.5), Align2::LEFT_CENTER, name, plain(14.5), c(pal.dim));
+        ui.painter().text(pos2(t.right() + 10.0, 474.5), Align2::LEFT_CENTER, name, plain(14.5), c(pal.dim));
+        let more = Rect::from_min_max(pos2(474.0, 458.0), pos2(584.0, 490.0));
+        if w::pill(ui, &mut self.motion, more, "Настроить", c(pal.sec_box), c(pal.on_sec_box), 16.0, 16.0).clicked()
+        {
+            self.panel = Some(Panel::Light);
+        }
         for (i, (name, rgb)) in COLORS.into_iter().enumerate() {
-            let at = pos2(62.0 + 56.0 * i as f32, 534.0);
+            let at = pos2(54.0 + 46.2 * i as f32, 513.0);
             let on = self.cfg.color == rgb;
             let about = WidgetInfo::selected(WidgetType::RadioButton, true, on, name);
-            let r = w::hit(ui, Rect::from_center_size(at, Vec2::splat(50.0)), name, about, 25.0).on_hover_text(name);
+            let r = w::hit(ui, Rect::from_center_size(at, Vec2::splat(42.0)), name, about, 21.0).on_hover_text(name);
             if r.clicked() && !on {
                 self.cfg.color = rgb;
                 self.turns += 1;
@@ -476,14 +507,160 @@ impl App {
             let k = m.on((r.id, "on"), on, FAST);
             let grow = 1.0 + 0.08 * m.on((r.id, "over"), r.hovered(), FAST);
             let p = ui.painter();
+            if name == "Белый" && !self.dark {
+                // Тонкий ободок, иначе белый теряется на светлой карточке.
+                w::blob(p, at, w::morph(&self.shapes.dot, &self.shapes.dot_on, k, grow * 1.08), 0.0, c(pal.track));
+            }
             w::blob(p, at, w::morph(&self.shapes.dot, &self.shapes.dot_on, k, grow), 0.0, c(rgb));
             if on {
-                w::icon(p, at, 24.0, 3.0, Color32::from_rgb(0x11, 0x13, 0x18), Icon::Check, 0.0);
+                w::icon(p, at, 20.0, 2.8, Color32::from_rgb(0x11, 0x13, 0x18), Icon::Check, 0.0);
             }
         }
-        let rect = Rect::from_min_size(pos2(396.0, 484.0), vec2(184.0, 64.0));
-        let on = &mut self.cfg.low_battery_pulse;
-        w::tile(ui, &mut self.motion, &pal, rect, Icon::Pulse, "Пульсация", "От 30% и ниже", on);
+
+        // Режимы одной строкой: ширина по надписи, выбранный круглее и ярче.
+        let gap = 3.0;
+        let (x0, x1) = (32.0, 584.0);
+        let sizes = Effect::ALL.map(|e| ui.painter().layout_no_wrap(e.1.into(), bold(14.5), Color32::WHITE).size().x);
+        let pad = (x1 - x0 - gap * 5.0 - sizes.iter().sum::<f32>()) / 6.0;
+        // Свои номера, потому что «Вибрация» есть и среди ползунков.
+        ui.push_id("effects", |ui| {
+            let mut x = x0;
+            for (i, (effect, name)) in Effect::ALL.into_iter().enumerate() {
+                let rect = Rect::from_min_size(pos2(x, 541.0), vec2(sizes[i] + pad, 34.0));
+                x = rect.right() + gap;
+                let on = self.cfg.effect == effect;
+                let k = self.motion.on(("effect", i), on, FAST);
+                let fill = mix(c(pal.sec_box), c(pal.pri), k);
+                let ink = mix(c(pal.on_sec_box), c(pal.on_pri), k);
+                let left = lerp(if i == 0 { 17.0 } else { 7.0 }..=17.0, k);
+                let right = lerp(if i == 5 { 17.0 } else { 7.0 }..=17.0, k);
+                if w::pill(ui, &mut self.motion, rect, name, fill, ink, left, right).clicked() {
+                    self.cfg.effect = effect;
+                }
+            }
+        });
+    }
+
+    /// Окошко поверх программы. `false` — его закрыли.
+    fn dialog(&mut self, ctx: &Context, title: &str, size: Vec2, body: impl FnOnce(&mut Self, &mut Ui, Rect)) -> bool {
+        let pal = self.pal;
+        let rect = Rect::from_center_size((SIZE / 2.0).to_pos2(), size);
+        let mut open = true;
+        Area::new(Id::new("dialog")).order(Order::Foreground).fixed_pos(Pos2::ZERO).show(ctx, |ui| {
+            let (all, back) = ui.allocate_exact_size(SIZE, Sense::click());
+            ui.painter().rect_filled(all, 0.0, Color32::from_black_alpha(120));
+            ui.interact(rect, ui.id().with("card"), Sense::click());
+            ui.painter().rect_filled(rect, 28.0, c(pal.menu));
+            ui.painter().text(rect.min + vec2(28.0, 38.0), Align2::LEFT_CENTER, title, wide(24.0), c(pal.ink));
+            let at = pos2(rect.right() - 40.0, rect.top() + 38.0);
+            let close = w::icon_button(ui, &mut self.motion, &pal, at, Icon::Close, "Готово", 0.0);
+            open = !(back.clicked() || close.clicked() || ui.input(|i| i.key_pressed(Key::Escape)));
+            body(self, ui, rect.shrink2(vec2(28.0, 0.0)));
+        });
+        open
+    }
+
+    /// Название и значение над ползунком.
+    fn slider(&mut self, ui: &Ui, area: Rect, name: &str, value: &mut u32, min: u32, max: u32) {
+        let pal = self.pal;
+        let p = ui.painter();
+        p.text(area.left_top() + vec2(0.0, 10.0), Align2::LEFT_CENTER, name, bold(15.0), c(pal.ink));
+        p.text(area.right_top() + vec2(0.0, 10.0), Align2::RIGHT_CENTER, format!("{value}%"), wide(18.0), c(pal.ink));
+        let mut v = value.saturating_sub(min);
+        w::slider(ui, &mut self.motion, &pal, area.with_min_y(area.top() + 26.0), name, &mut v, max - min, 0.0);
+        *value = v + min;
+    }
+
+    /// Справка на карточке: заголовок и строки «действие — что будет».
+    fn help(&self, ui: &Ui, rect: Rect, title: &str, rows: &[(&str, &str)]) {
+        let pal = self.pal;
+        let p = ui.painter();
+        p.rect_filled(rect, 20.0, c(pal.sec_box));
+        let ink = c(pal.on_sec_box);
+        p.text(rect.min + vec2(18.0, 22.0), Align2::LEFT_CENTER, title, bold(15.0), ink);
+        for (i, (what, does)) in rows.iter().enumerate() {
+            let y = 48.0 + 23.0 * i as f32;
+            p.text(rect.min + vec2(18.0, y), Align2::LEFT_CENTER, what, bold(14.0), ink);
+            p.text(rect.min + vec2(222.0, y), Align2::LEFT_CENTER, does, plain(14.0), ink);
+        }
+    }
+
+    fn light_panel(&mut self, ctx: &Context) {
+        let open = self.dialog(ctx, "Подсветка", vec2(576.0, 416.0), |me, ui, r| {
+            let pal = me.pal;
+            let half = (r.width() - 24.0) / 2.0;
+            let cell = |col: f32, y: f32, h: f32| {
+                Rect::from_min_size(pos2(r.left() + (half + 24.0) * col, r.top() + y), vec2(half, h))
+            };
+            let mut v = me.cfg.brightness as u32;
+            me.slider(ui, cell(0.0, 74.0, 70.0), "Яркость", &mut v, 0, 100);
+            me.cfg.brightness = v as u8;
+            let mut v = me.cfg.light_speed as u32;
+            me.slider(ui, cell(1.0, 74.0, 70.0), "Скорость эффекта", &mut v, 0, 100);
+            me.cfg.light_speed = v as u8;
+
+            let area = cell(0.0, 164.0, 70.0);
+            let name = area.left_top() + vec2(0.0, 10.0);
+            ui.painter().text(name, Align2::LEFT_CENTER, "Свой оттенок", bold(15.0), c(pal.ink));
+            let mut hue = hue_of(me.cfg.color);
+            if w::hue(ui, &pal, area.with_min_y(area.top() + 26.0), "Свой оттенок", &mut hue) {
+                me.cfg.color = hue_color(hue);
+            }
+            let on = &mut me.cfg.low_battery_pulse;
+            w::tile(ui, &mut me.motion, &pal, cell(1.0, 168.0, 64.0), Icon::Pulse, "Пульсация", "От 30% и ниже", on);
+
+            let rows = [
+                ("Options + вниз", "тускнеют, в конце гаснут совсем"),
+                ("Options + вверх", "светят ярче"),
+                ("Options + влево, вправо", "меняют эффект"),
+            ];
+            let card = Rect::from_min_max(pos2(r.left(), r.top() + 254.0), pos2(r.right(), r.bottom() - 24.0));
+            me.help(ui, card, "Диоды вокруг стиков настраиваются на геймпаде", &rows);
+            ui.painter().text(
+                card.min + vec2(18.0, 117.0),
+                Align2::LEFT_CENTER,
+                "Стрелки на крестовине. Нажатия увидит и игра.",
+                plain(13.8),
+                c(pal.on_sec_box),
+            );
+        });
+        if !open {
+            self.panel = None;
+        }
+    }
+
+    fn touch_panel(&mut self, ctx: &Context) {
+        let open = self.dialog(ctx, "Тачпад", vec2(576.0, 416.0), |me, ui, r| {
+            let pal = me.pal;
+            let half = (r.width() - 12.0) / 2.0;
+            let cell =
+                |col: f32| Rect::from_min_size(pos2(r.left() + (half + 12.0) * col, r.top() + 74.0), vec2(half, 64.0));
+            let m = &mut me.motion;
+            w::tile(ui, m, &pal, cell(0.0), Icon::Mouse, "Мышь", "Тачпад двигает курсор", &mut me.cfg.touch_mouse);
+            w::tile(ui, m, &pal, cell(1.0), Icon::Tap, "Касание", "Коснуться, чтобы щёлкнуть", &mut me.cfg.touch_tap);
+            let mut v = me.cfg.touch_speed as u32;
+            let area = Rect::from_min_size(pos2(r.left(), r.top() + 158.0), vec2(r.width(), 70.0));
+            me.slider(ui, area, "Скорость курсора и прокрутки", &mut v, 25, 200);
+            me.cfg.touch_speed = v as u16;
+
+            let busy = me.cfg.target(Btn::Touch);
+            let press = match busy {
+                Target::None => "левая кнопка, можно перетаскивать".to_string(),
+                t => format!("занято кнопкой {} в игре", t.label()),
+            };
+            let rows = [
+                ("Один палец", "двигает курсор"),
+                ("Два пальца", "прокручивают"),
+                ("Нажать", press.as_str()),
+                ("Нажать двумя пальцами", if busy == Target::None { "правая кнопка" } else { "то же самое" }),
+                ("Коснуться двумя", if me.cfg.touch_tap { "правая кнопка" } else { "выключено" }),
+            ];
+            let card = Rect::from_min_max(pos2(r.left(), r.top() + 238.0), pos2(r.right(), r.bottom() - 20.0));
+            me.help(ui, card, "Жесты", &rows);
+        });
+        if !open {
+            self.panel = None;
+        }
     }
 
     fn battery(&mut self, ui: &mut Ui, st: &Status) {
@@ -573,12 +750,12 @@ impl App {
         let track = |y: f32| Rect::from_center_size(pos2((x0 + x1) / 2.0, y), vec2(296.0, 44.0));
         let m = &mut self.motion;
 
-        ui.painter().rect_filled(area(144.0, 349.0), CornerRadius { nw: 28, ne: 28, sw: 6, se: 6 }, card);
-        head(ui, 170.0, "Вибрация", self.cfg.vibration as u32);
+        ui.painter().rect_filled(area(144.0, 336.0), CornerRadius { nw: 28, ne: 28, sw: 6, se: 6 }, card);
+        head(ui, 168.0, "Вибрация", self.cfg.vibration as u32);
         let power = st.motors.0.max(st.motors.1) as f32 / 255.0;
         let wave = if power > 0.0 { 0.35 + 0.65 * power } else { 0.0 };
         let mut v = self.cfg.vibration as u32;
-        w::slider(ui, m, &pal, track(236.0), "Вибрация", &mut v, 150, wave);
+        w::slider(ui, m, &pal, track(224.0), "Вибрация", &mut v, 150, wave);
         self.cfg.vibration = v as u16;
         if self.testing.is_some_and(|t| t.1 < Instant::now()) {
             self.testing = None;
@@ -587,7 +764,7 @@ impl App {
         let l = m.on("test left", active(Motor::Left), FAST);
         let r = m.on("test right", active(Motor::Right), FAST);
         let split = x0 + 20.0 + 292.0 * (1.0 + 0.3 * l) / (2.0 + 0.3 * (l + r));
-        let row = area(289.0, 333.0);
+        let row = area(278.0, 320.0);
         for (motor, text, rect, k, left, right) in [
             (Motor::Left, "Левый мотор", row.with_min_x(x0 + 20.0).with_max_x(split), l, 22.0, lerp(8.0..=22.0, l)),
             (
@@ -607,13 +784,13 @@ impl App {
             }
         }
 
-        ui.painter().rect_filled(area(352.0, 460.0), CornerRadius { nw: 6, ne: 6, sw: 28, se: 28 }, card);
-        head(ui, 378.0, "Мёртвая зона", self.cfg.deadzone as u32);
+        ui.painter().rect_filled(area(339.0, 440.0), CornerRadius { nw: 6, ne: 6, sw: 28, se: 28 }, card);
+        head(ui, 363.0, "Мёртвая зона", self.cfg.deadzone as u32);
         let mut v = self.cfg.deadzone as u32;
-        w::slider(ui, m, &pal, track(424.0), "Мёртвая зона", &mut v, 30, 0.0);
+        w::slider(ui, m, &pal, track(406.0), "Мёртвая зона", &mut v, 30, 0.0);
         self.cfg.deadzone = v as u8;
 
-        let half = area(468.0, 532.0);
+        let half = area(448.0, 512.0);
         let (a, b) = (half.with_max_x(772.0), half.with_min_x(780.0));
         if w::tile(ui, m, &pal, a, Icon::Power, "Автозапуск", "С Windows", &mut self.autostart) {
             if let Err(e) = window::set_autostart(self.autostart) {
@@ -622,8 +799,14 @@ impl App {
             }
         }
         w::tile(ui, m, &pal, b, Icon::Tray, "В трей", "При закрытии", &mut self.cfg.close_to_tray);
-        if w::pill(ui, m, area(540.0, 584.0), "Сбросить всё", c(pal.sec_box), c(pal.on_sec_box), 22.0, 22.0).clicked()
-        {
+        let half = area(520.0, 584.0);
+        let (a, b) = (half.with_max_x(772.0), half.with_min_x(780.0));
+        let mut on = self.cfg.touch_mouse;
+        let about = if on { "Как мышь" } else { "Выключен" };
+        if w::tile(ui, m, &pal, a, Icon::Mouse, "Тачпад", about, &mut on) {
+            self.panel = Some(Panel::Touch);
+        }
+        if w::pill(ui, m, b, "Сбросить всё", c(pal.sec_box), c(pal.on_sec_box), 32.0, 32.0).clicked() {
             self.cfg = Config { dark: self.cfg.dark, ..Config::default() };
             self.turns += 1;
         }
@@ -714,7 +897,6 @@ impl App {
         let fade = |x: Color32| mix(base, x, 0.45 + 0.55 * live);
         let at = |x: f32, y: f32| pos2(x, y) + PAD;
         let p = ui.painter().clone();
-        let time = ui.input(|i| i.time) as f32;
 
         // Корпус: вертикальные полоски между верхней и нижней границами контура.
         let body = fade(c(pal.body));
@@ -745,9 +927,10 @@ impl App {
             w::blob(&p, at(x, 248.0), w::morph(radii, radii, 0.0, 1.0 + grow * k), self.spin[i], fill);
         }
 
-        // Полоска подсветки геймпада, пульсирует вместе с настоящей.
-        let glow = self.cfg.pulse(st.state.battery, st.state.charging, time);
-        let [r, g, b] = self.cfg.color;
+        // Полоска подсветки геймпада, светит вместе с настоящей.
+        let power = st.motors.0.max(st.motors.1);
+        let now = Now { battery: st.state.battery, charging: st.state.charging, power, time: clock() };
+        let ([r, g, b], glow) = self.cfg.light(now);
         let bar = Rect::from_min_size(at(212.0, 60.0), vec2(96.0, 5.0));
         p.rect_filled(bar, 2.5, mix(body, fade(Color32::from_rgb(r, g, b)), glow));
 
@@ -810,6 +993,12 @@ impl App {
                     let d = (vec2(x as f32, y as f32) - Vec2::splat(127.5)) / 127.5;
                     let cap = shade(c(pal.cap), pal.on_pri, pal.on_ter);
                     p.circle_filled(o + d * 10.0 * live, 18.0, cap);
+                }
+                Btn::Touch => {
+                    for f in st.state.touch.iter().flatten() {
+                        let k = vec2(f.x as f32 / 1919.0, f.y as f32 / 941.0) - Vec2::splat(0.5);
+                        p.circle_filled(o + k * (rect.size() - Vec2::splat(20.0)), 7.0, ink);
+                    }
                 }
                 _ => {}
             }

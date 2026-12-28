@@ -1,6 +1,7 @@
 //! Рисование деталей Material 3 Expressive: фигуры, значки, пружины, ползунок, плитка.
 
 use eframe::egui::{self, *};
+use gamepro_bridge::light::hue_color;
 use gamepro_bridge::shapes::{self, Kind, Spring};
 use gamepro_bridge::theme::{Palette, Rgb};
 use std::collections::HashMap;
@@ -122,6 +123,8 @@ pub enum Icon {
     Pulse,
     Power,
     Tray,
+    Mouse,
+    Tap,
 }
 
 /// Значок на сетке 24×24.
@@ -185,6 +188,18 @@ pub fn icon(p: &Painter, at: Pos2, size: f32, width: f32, color: Color32, which:
         Icon::Power => {
             line(&[(12.0, 3.0), (12.0, 11.0)]);
             line(&arc(12.0, 12.5, 8.0, -51.0, 231.0));
+        }
+        Icon::Mouse => {
+            let mut v = arc(12.0, 9.0, 6.0, 180.0, 360.0);
+            v.extend(arc(12.0, 15.0, 6.0, 0.0, 180.0));
+            v.push(v[0]);
+            line(&v);
+            line(&[(12.0, 7.0), (12.0, 10.5)]);
+        }
+        Icon::Tap => {
+            line(&arc(12.0, 12.0, 3.0, 0.0, 360.0));
+            line(&arc(12.0, 12.0, 8.5, -60.0, 60.0));
+            line(&arc(12.0, 12.0, 8.5, 120.0, 240.0));
         }
         Icon::Tray => {
             line(&[(12.0, 3.0), (12.0, 13.0)]);
@@ -341,4 +356,50 @@ pub fn slider(ui: &Ui, m: &mut Motion, pal: &Palette, rect: Rect, name: &str, va
     if r.has_focus() {
         p.rect_stroke(handle, 2.0, Stroke::new(2.0_f32, c(pal.ink)), StrokeKind::Outside);
     }
+}
+
+/// Полоса всех оттенков, 0–359. `true` — оттенок сменили.
+pub fn hue(ui: &Ui, pal: &Palette, rect: Rect, name: &str, value: &mut u32) -> bool {
+    let id = ui.id().with(name);
+    let r = ui
+        .interact(rect.expand2(vec2(6.0, 0.0)), id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let old = *value;
+    if let (true, Some(at)) = (r.is_pointer_button_down_on() || r.clicked(), r.interact_pointer_pos()) {
+        *value = (((at.x - rect.left()) / rect.width()).clamp(0.0, 1.0) * 359.0).round() as u32;
+    }
+    if r.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, EventFilter { horizontal_arrows: true, ..Default::default() }));
+        let (up, down) = ui.input(|i| (i.num_presses(Key::ArrowRight) as u32, i.num_presses(Key::ArrowLeft) as u32));
+        *value = (*value + up * 3).saturating_sub(down * 3).min(359);
+    }
+    let v = *value;
+    r.widget_info(|| WidgetInfo::slider(true, v as f64, name));
+
+    let p = ui.painter();
+    let shade = |deg: u32| {
+        let [r, g, b] = hue_color(deg);
+        Color32::from_rgb(r, g, b)
+    };
+    let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), 16.0));
+    p.rect_filled(bar, 8.0, shade(0));
+    let mut mesh = Mesh::default();
+    for i in 0..=36u32 {
+        let x = lerp(bar.left() + 8.0..=bar.right() - 8.0, i as f32 / 36.0);
+        mesh.colored_vertex(pos2(x, bar.top()), shade((i * 10).min(359)));
+        mesh.colored_vertex(pos2(x, bar.bottom()), shade((i * 10).min(359)));
+        if i > 0 {
+            let n = i * 2;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n - 1, n, n + 1);
+        }
+    }
+    p.add(mesh);
+    let at = pos2(lerp(bar.left() + 8.0..=bar.right() - 8.0, v as f32 / 359.0), bar.center().y);
+    p.circle_filled(at, 14.0, c(pal.ink));
+    p.circle_filled(at, 11.0, shade(v));
+    if r.has_focus() {
+        p.circle_stroke(at, 17.0, Stroke::new(2.0_f32, c(pal.ink)));
+    }
+    v != old
 }

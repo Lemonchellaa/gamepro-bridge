@@ -3,8 +3,9 @@
 
 use crate::Shared;
 use gamepro_bridge::config::{Config, Target};
-use gamepro_bridge::ds4::{Btn, Link};
+use gamepro_bridge::ds4::{Btn, Finger, Link};
 use gamepro_bridge::engine::{Engine, Status};
+use gamepro_bridge::light::Effect;
 use gamepro_bridge::update::{Phase, Release, Updater};
 use std::sync::{Arc, Mutex};
 
@@ -28,6 +29,10 @@ pub fn shared() -> Shared {
     cfg.vibration = num("vib").unwrap_or(100) as u16;
     cfg.deadzone = num("dead").unwrap_or(5) as u8;
     cfg.low_battery_pulse = num("pulse") != Some(0);
+    if let Some(e) = get("effect") {
+        cfg.effect = Effect::ALL.iter().find(|x| format!("{:?}", x.0) == e).expect("нет такого режима").0;
+    }
+    cfg.touch_mouse = num("mouse") != Some(0);
     cfg.close_to_tray = num("tray") != Some(0);
     if let Some(b) = get("unmap") {
         cfg.set_target(button(&b), Target::None);
@@ -42,6 +47,9 @@ pub fn shared() -> Shared {
     st.state.charging = num("charging") == Some(1);
     for b in get("press").iter().flat_map(|v| v.split(',')) {
         st.state.set(button(b), true);
+    }
+    if let Some((x, y)) = get("finger").as_deref().and_then(|v| v.split_once(',')) {
+        st.state.touch[0] = Some(Finger { id: 1, x: x.parse().unwrap(), y: y.parse().unwrap() });
     }
     if let Some((l, r)) = get("motors").as_deref().and_then(|v| v.split_once(',')) {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());

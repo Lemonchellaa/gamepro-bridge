@@ -1,14 +1,12 @@
 //! Настройки и превращение состояния DS4 в состояние Xbox 360.
 
 use crate::ds4::{Btn, PadState};
+use crate::light::Effect;
+use crate::touch::Rules;
 use crate::xpad::{btn, XState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-const LOW_BATTERY: u8 = 30;
-/// Период пульсации, секунды.
-const PULSE_PERIOD: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
@@ -117,8 +115,19 @@ pub struct Config {
     /// Мёртвая зона стиков, 0–30 %.
     pub deadzone: u8,
     pub color: [u8; 3],
+    pub effect: Effect,
+    /// Яркость подсветки, 0–100 %.
+    pub brightness: u8,
+    /// Скорость дыхания и радуги, 0–100 %.
+    pub light_speed: u8,
     /// Пульсация подсветки при заряде 30 % и ниже.
     pub low_battery_pulse: bool,
+    /// Тачпад управляет мышью.
+    pub touch_mouse: bool,
+    /// Скорость курсора, 25–200 %.
+    pub touch_speed: u16,
+    /// Короткое касание тачпада щёлкает.
+    pub touch_tap: bool,
     pub close_to_tray: bool,
     /// Тёмная тема; `None` — как в Windows.
     pub dark: Option<bool>,
@@ -131,7 +140,13 @@ impl Default for Config {
             vibration: 100,
             deadzone: 5,
             color: [0x4D, 0x8D, 0xFF],
+            effect: Effect::Steady,
+            brightness: 100,
+            light_speed: 40,
             low_battery_pulse: true,
+            touch_mouse: true,
+            touch_speed: 100,
+            touch_tap: true,
             close_to_tray: true,
             dark: None,
         }
@@ -154,6 +169,9 @@ impl Config {
         });
         c.vibration = c.vibration.min(150);
         c.deadzone = c.deadzone.min(30);
+        c.brightness = c.brightness.min(100);
+        c.light_speed = c.light_speed.min(100);
+        c.touch_speed = c.touch_speed.clamp(25, 200);
         c
     }
 
@@ -175,26 +193,13 @@ impl Config {
         }
     }
 
-    /// Цвет для светодиода: экранные оттенки на нём выглядят белёсыми, поэтому
-    /// убираем примесь белого, берём полную яркость и усиливаем разницу каналов.
-    pub fn led(&self) -> [u8; 3] {
-        let (lo, hi) = (*self.color.iter().min().unwrap(), *self.color.iter().max().unwrap());
-        if lo == hi {
-            return self.color;
-        }
-        self.color.map(|c| {
-            let v = (c - lo) as f32 / (hi - lo) as f32;
-            (v * v * 255.0).round() as u8
+    /// Правила для тачпада; `None` — мышью не управляет. Нажатие щёлкает, если не отдано кнопке Xbox.
+    pub fn touch_rules(&self) -> Option<Rules> {
+        self.touch_mouse.then(|| Rules {
+            speed: self.touch_speed as f32 / 100.0,
+            tap: self.touch_tap,
+            press: self.target(Btn::Touch) == Target::None,
         })
-    }
-
-    /// Яркость подсветки 0–1 в момент `t` (в секундах): обычно 1, при низком заряде плавно дышит.
-    pub fn pulse(&self, battery: Option<u8>, charging: bool, t: f32) -> f32 {
-        if !self.low_battery_pulse || charging || battery.is_none_or(|b| b > LOW_BATTERY) {
-            return 1.0;
-        }
-        let wave = 0.5 + 0.5 * (t * std::f32::consts::TAU / PULSE_PERIOD).cos();
-        0.04 + 0.96 * wave * wave
     }
 
     pub fn motor(&self, v: u8) -> u8 {
@@ -271,23 +276,13 @@ mod tests {
     }
 
     #[test]
-    fn led_color_is_saturated() {
-        let led = |color| Config { color, ..Default::default() }.led();
-        assert_eq!(led([0x4D, 0x8D, 0xFF]), [0, 33, 255]);
-        assert_eq!(led([0xE5, 0x53, 0x4B]), [255, 1, 0]);
-        assert_eq!(led([255, 255, 255]), [255, 255, 255]);
-    }
-
-    #[test]
-    fn pulses_only_on_low_battery() {
+    fn touch_press_belongs_to_the_mapped_button() {
         let mut c = Config::default();
-        assert!(c.pulse(Some(30), false, 1.0) < 0.05);
-        assert_eq!(c.pulse(Some(25), false, 2.0), 1.0);
-        for (b, charging) in [(Some(31), false), (Some(25), true), (None, false)] {
-            assert_eq!(c.pulse(b, charging, 1.0), 1.0);
-        }
-        c.low_battery_pulse = false;
-        assert_eq!(c.pulse(Some(5), false, 1.0), 1.0);
+        assert!(c.touch_rules().unwrap().press);
+        c.set_target(Btn::Touch, Target::Back);
+        assert!(!c.touch_rules().unwrap().press);
+        c.touch_mouse = false;
+        assert!(c.touch_rules().is_none());
     }
 
     #[test]
@@ -307,6 +302,9 @@ mod tests {
         c.set_target(Btn::Touch, Target::Back);
         c.save(&p).unwrap();
         assert_eq!(Config::load(&p), c);
+        // Файл прежней версии без новых полей и со значением вне границ.
+        std::fs::write(&p, r#"{"deadzone": 12, "touch_speed": 9000}"#).unwrap();
+        assert_eq!(Config::load(&p), Config { deadzone: 12, touch_speed: 200, ..Default::default() });
         std::fs::write(&p, "{oops").unwrap();
         assert_eq!(Config::load(&p), Config::default());
         assert!(dir.join("config.bad.json").exists());

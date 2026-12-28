@@ -1,7 +1,10 @@
 //! Диагностика геймпада: `probe [секунды]` — чтение, `probe rumble` — моторы,
 //! `probe xbox` — виртуальный Xbox 360, `probe e2e` — весь путь,
-//! `probe live` — весь путь через уже запущенную программу, `probe led` — цвета и пульсация.
+//! `probe live` — весь путь через уже запущенную программу, `probe led` — режимы подсветки.
+//! `probe caps` — какие отчёты объявляет геймпад, `probe touch` — касания тачпада.
+//! `probe mouse` — двигает курсор и возвращает обратно.
 //! `probe watch` — наблюдение за геймпадом во время игры, печатает только события.
+use gamepro_bridge::light::{Effect, Now};
 use gamepro_bridge::{config::Config, ds4::*, engine::Engine, hid, usbip::VirtualPad, xpad::XState};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::XboxController::*;
@@ -13,11 +16,25 @@ fn main() -> anyhow::Result<()> {
         "e2e" => return e2e(),
         "live" => return live(),
         "watch" => return watch(),
+        "mouse" => return mouse(),
         _ => {}
     }
     let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
     println!("{:?} in={} out={}", pad.link, pad.input_len, pad.output_len);
     println!("полный режим: {}", pad.enable_full_reports());
+    if arg == "caps" {
+        println!("{}", pad.path);
+        for r in pad.reports() {
+            println!("{} {:#04x}: {} байт", r.0, r.1, r.2);
+        }
+        for (id, len) in [(0xA3, 49), (0xA4, 14), (0x12, 16), (0x81, 7)] {
+            println!("настройка {id:#x}: {:02x?}", pad.feature(id, len));
+        }
+        return Ok(());
+    }
+    if arg == "touch" {
+        return touch(&pad);
+    }
     if arg == "led" {
         return led(&pad);
     }
@@ -182,32 +199,30 @@ fn live() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Все цвета программы, затем пульсация, как при заряде 25 %.
+/// Все режимы подсветки по 4 секунды, в конце пульсация, как при заряде 25 %.
 fn led(pad: &hid::Pad) -> anyhow::Result<()> {
+    let mut c = Config { light_speed: 80, ..Default::default() };
     let show = |rgb| pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
-    let mut c = Config::default();
-    for color in [
-        [0x22, 0xB8, 0xB0],
-        [0x4F, 0xB3, 0x5A],
-        [0xE0, 0x9A, 0x2B],
-        [0xE5, 0x53, 0x4B],
-        [0xD7, 0x65, 0xB4],
-        [0x4D, 0x8D, 0xFF],
-    ] {
-        c.color = color;
-        println!("{color:?} -> {:?}", c.led());
-        show(c.led())?;
-        std::thread::sleep(Duration::from_millis(900));
+    for (effect, name) in Effect::ALL.into_iter().chain([(Effect::Steady, "низкий заряд")]) {
+        c.effect = effect;
+        let (t, mut n, mut seen) = (Instant::now(), 0, std::collections::BTreeSet::new());
+        while t.elapsed() < Duration::from_secs(4) {
+            let time = t.elapsed().as_secs_f32();
+            let battery = match (name, effect) {
+                ("низкий заряд", _) => 25,
+                (_, Effect::Battery) => 95 - (time * 20.0) as u8,
+                _ => 95,
+            };
+            let charging = effect == Effect::Battery;
+            let rgb = c.led(Now { battery: Some(battery), charging, power: (time * 255.0) as u8, time });
+            show(rgb)?;
+            seen.insert(rgb);
+            n += 1;
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        println!("{name}: кадров {n}, разных цветов {}", seen.len());
     }
-    let (t, mut n) = (Instant::now(), 0);
-    while t.elapsed() < Duration::from_secs(6) {
-        let k = c.pulse(Some(25), false, t.elapsed().as_secs_f32());
-        show(c.led().map(|v| (v as f32 * k).round() as u8))?;
-        n += 1;
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    println!("пульсация: отправлено {n} кадров без ошибок");
-    Ok(show(c.led())?)
+    Ok(show(Config::default().led(Now::default()))?)
 }
 
 /// Наблюдение во время игры. Ничего не отправляет на геймпад.
@@ -301,4 +316,51 @@ fn watch() -> anyhow::Result<()> {
             }
         }
     }
+}
+
+/// Тачпад: минуту печатает изменения данных о пальцах и нажатия кнопок.
+fn touch(pad: &hid::Pad) -> anyhow::Result<()> {
+    let mut buf = vec![0u8; pad.input_len.max(78)];
+    let off = if pad.link == Link::Usb { 1 } else { 3 };
+    let (t, mut last, mut shown) = (Instant::now(), Vec::new(), Instant::now());
+    while t.elapsed() < Duration::from_secs(60) {
+        if pad.read(&mut buf, Duration::from_millis(200))? == 0 || (pad.link == Link::Bluetooth && buf[0] != 0x11) {
+            continue;
+        }
+        let d = &buf[off..];
+        let now = [&d[4..7], &d[32..33], &d[34..42]].concat();
+        // Счётчик отчётов в старших битах байта 6 меняется всегда.
+        let key: Vec<u8> = now.iter().enumerate().map(|(i, b)| if i == 2 { b & 3 } else { *b }).collect();
+        if key != last && shown.elapsed() > Duration::from_millis(60) {
+            println!(
+                "{:>5} мс кнопки {:02x?} пакетов {} пальцы {:02x?}",
+                t.elapsed().as_millis(),
+                &now[..3],
+                now[3],
+                &now[4..]
+            );
+            (last, shown) = (key, Instant::now());
+        }
+    }
+    println!("конец");
+    Ok(())
+}
+
+/// Сдвигает курсор на 60 точек и обратно: доходят ли действия мыши до Windows.
+fn mouse() -> anyhow::Result<()> {
+    use gamepro_bridge::touch::{send, Action::Move};
+    use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+    let at = || unsafe {
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        (p.x, p.y)
+    };
+    let a = at();
+    send(&[Move(60, 0)]);
+    std::thread::sleep(Duration::from_millis(50));
+    let b = at();
+    send(&[Move(-60, 0)]);
+    std::thread::sleep(Duration::from_millis(50));
+    println!("курсор: {a:?} -> {b:?} -> {:?}", at());
+    Ok(())
 }

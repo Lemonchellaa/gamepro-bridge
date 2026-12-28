@@ -98,9 +98,11 @@ fn tone(h: f32, chroma: f32, t: f32) -> Rgb {
 impl Palette {
     pub fn new(seed: Rgb, dark: bool) -> Self {
         let h = hue(seed);
-        let p = |t| tone(h, 0.15, t);
-        let s = |t| tone(h, 0.05, t);
-        let t3 = |t| tone(h + 55f32.to_radians(), 0.1, t);
+        // От белой подсветки и окно почти бесцветное.
+        let k = if seed.iter().max().unwrap() - seed.iter().min().unwrap() < 24 { 0.25 } else { 1.0 };
+        let p = |t| tone(h, 0.15 * k, t);
+        let s = |t| tone(h, 0.05 * k, t);
+        let t3 = |t| tone(h + 55f32.to_radians(), 0.1 * k, t);
         let n = |t| tone(h, 0.014, t);
         let e = |t| tone(26f32.to_radians(), 0.15, t);
         if dark {

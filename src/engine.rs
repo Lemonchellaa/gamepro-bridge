@@ -1,9 +1,11 @@
 //! Рабочие потоки: геймпад → Xbox 360 и вибрация обратно.
 
 use crate::config::Config;
-use crate::ds4::{build_output, parse_input, Link, Output, PadState};
+use crate::ds4::{build_output, parse_input, Btn, Link, Output, PadState};
+use crate::light::{clock, Now};
 use crate::log::log;
 use crate::run::{boost_thread, lock};
+use crate::touch::{self, Mouse};
 use crate::usbip::VirtualPad;
 use crate::{hid, hidhide};
 use std::io;
@@ -207,10 +209,13 @@ impl Shared {
         let mut buf = vec![0u8; pad.input_len.max(78)];
         let mut fresh = Instant::now();
         let mut asked = Instant::now();
+        let mut mouse = Mouse::default();
+        let start = Instant::now();
         while !self.stopping() {
             match pad.read(&mut buf, Duration::from_millis(100)) {
                 Ok(0) => {
                     if fresh.elapsed() > STALE {
+                        touch::send(&mouse.stop());
                         self.apply(PadState::default(), pad.link);
                     }
                 }
@@ -224,7 +229,14 @@ impl Shared {
                         if fresh.elapsed() > STALE {
                             log(&format!("пауза связи {} мс", fresh.elapsed().as_millis()));
                         }
+                        let dt = fresh.elapsed().as_secs_f32() * 1000.0;
                         fresh = Instant::now();
+                        let rules = lock(&self.cfg).touch_rules();
+                        let pressed = s.value(Btn::Touch) > 0;
+                        touch::send(&match rules {
+                            Some(r) => mouse.step(s.touch, pressed, r, start.elapsed().as_millis() as u32, dt),
+                            None => mouse.stop(),
+                        });
                         self.apply(s, pad.link);
                     }
                 }
@@ -234,6 +246,7 @@ impl Shared {
                 }
             }
         }
+        touch::send(&mouse.stop());
         self.apply(PadState::default(), pad.link);
         done.store(true, Ordering::Relaxed);
         for t in threads {
@@ -256,7 +269,7 @@ impl Shared {
         }
     }
 
-    fn wanted_output(&self, t: f32) -> Output {
+    fn wanted_output(&self) -> Output {
         let r = lock(&self.virt).as_ref().map(VirtualPad::rumble).unwrap_or_default();
         let live = r.at.is_some_and(|t| t.elapsed() < RUMBLE_TIMEOUT);
         let (mut big, mut small) = if live { (r.big, r.small) } else { (0, 0) };
@@ -267,16 +280,15 @@ impl Shared {
         }
         let pad = lock(&self.status).state;
         let c = lock(&self.cfg);
-        let glow = c.pulse(pad.battery, pad.charging, t);
-        let rgb = c.led().map(|v| (v as f32 * glow).round() as u8);
-        Output { big: c.motor(big), small: c.motor(small), rgb }
+        let (big, small) = (c.motor(big), c.motor(small));
+        let now = Now { battery: pad.battery, charging: pad.charging, power: big.max(small), time: clock() };
+        Output { big, small, rgb: c.led(now) }
     }
 
     fn output_loop(&self, pad: &hid::Pad, done: &AtomicBool) {
         let mut sent: Option<(Output, Instant)> = None;
-        let start = Instant::now();
         while !done.load(Ordering::Relaxed) {
-            let o = self.wanted_output(start.elapsed().as_secs_f32());
+            let o = self.wanted_output();
             // Работающие моторы напоминаем раз в секунду: DS4 сам гасит долгую вибрацию.
             // Вибрация уходит сразу, а смена цвета не чаще 25 раз в секунду: Bluetooth нужен кнопкам.
             let due = sent.is_none_or(|(p, t)| {
@@ -294,7 +306,7 @@ impl Shared {
             }
             std::thread::sleep(Duration::from_millis(8));
         }
-        let rgb = lock(&self.cfg).led();
+        let rgb = lock(&self.cfg).led(Now::default());
         let _ = pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
     }
 }

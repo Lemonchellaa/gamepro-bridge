@@ -56,6 +56,14 @@ impl Btn {
     }
 }
 
+/// Палец на тачпаде: 0–1919 вправо, 0–941 вниз. `id` новый у каждого касания.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finger {
+    pub id: u8,
+    pub x: u16,
+    pub y: u16,
+}
+
 /// Стики: 0 — влево/вверх, 128 — центр, 255 — вправо/вниз.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PadState {
@@ -69,11 +77,23 @@ pub struct PadState {
     /// Заряд в процентах; короткий отчёт Bluetooth его не содержит.
     pub battery: Option<u8>,
     pub charging: bool,
+    pub touch: [Option<Finger>; 2],
 }
 
 impl Default for PadState {
     fn default() -> Self {
-        Self { lx: 128, ly: 128, rx: 128, ry: 128, l2: 0, r2: 0, buttons: 0, battery: None, charging: false }
+        Self {
+            lx: 128,
+            ly: 128,
+            rx: 128,
+            ry: 128,
+            l2: 0,
+            r2: 0,
+            buttons: 0,
+            battery: None,
+            charging: false,
+            touch: [None; 2],
+        }
     }
 }
 
@@ -133,6 +153,19 @@ pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
         let level = d[29] & 0x0F;
         s.charging = d[29] & 0x10 != 0;
         s.battery = Some(if level >= 10 { 100 } else { level * 10 + 5 });
+        // Отсчётов тачпада бывает до четырёх по 9 байт, последний самый свежий.
+        let last = match d.get(32) {
+            Some(n @ 1..=4) => 33 + 9 * (*n as usize - 1),
+            _ => 33,
+        };
+        s.touch = [1, 5].map(|i| {
+            let f = d.get(last + i..last + i + 4)?;
+            (f[0] & 0x80 == 0).then(|| Finger {
+                id: f[0],
+                x: f[1] as u16 | (f[2] as u16 & 0x0F) << 8,
+                y: (f[2] >> 4) as u16 | (f[3] as u16) << 4,
+            })
+        });
     }
     Some(s)
 }
@@ -202,6 +235,22 @@ mod tests {
             assert_eq!(s.value(b), 0, "{b:?}");
         }
         assert_eq!((s.battery, s.charging), (Some(75), true));
+    }
+
+    #[test]
+    fn parses_touches() {
+        // Байты настоящего GPS13B: первый палец на тачпаде, второй уже поднят.
+        let mut r = vec![0u8; 78];
+        r[0] = 0x11;
+        r[35] = 1;
+        r[37..45].copy_from_slice(&[0x11, 0x9C, 0xB2, 0x0E, 0x91, 0x68, 0x62, 0x11]);
+        let touch = |r: &[u8]| parse_input(Link::Bluetooth, r).unwrap().touch;
+        assert_eq!(touch(&r), [Some(Finger { id: 0x11, x: 668, y: 235 }), None]);
+        // Два отсчёта: берётся второй.
+        r[35] = 2;
+        r[46..54].copy_from_slice(&[0x11, 0x00, 0x00, 0x00, 0x12, 0x7F, 0xD7, 0x3A]);
+        assert_eq!(touch(&r), [Some(Finger { id: 0x11, x: 0, y: 0 }), Some(Finger { id: 0x12, x: 1919, y: 941 })]);
+        assert_eq!(parse_input(Link::Bluetooth, &r[..40]).unwrap().touch, [None; 2]);
     }
 
     #[test]
