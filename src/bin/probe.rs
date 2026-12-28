@@ -4,6 +4,7 @@
 //! `probe caps` — какие отчёты объявляет геймпад, `probe touch` — касания тачпада.
 //! `probe battery` — как меняется заряд, который присылает геймпад.
 //! `probe mouse` — двигает курсор и возвращает обратно.
+//! `GPB_PAD` — часть пути геймпада, если их несколько: `vid_054c` по кабелю, `00001124` по Bluetooth.
 //! `probe watch` — наблюдение за геймпадом во время игры, печатает только события.
 use gamepro_bridge::light::{Effect, Now};
 use gamepro_bridge::{config::Config, ds4::*, engine::Engine, hid, usbip::VirtualPad, xpad::XState};
@@ -12,6 +13,9 @@ use windows_sys::Win32::UI::Input::XboxController::*;
 
 fn main() -> anyhow::Result<()> {
     let arg = std::env::args().nth(1).unwrap_or_default();
+    if let Ok(part) = std::env::var("GPB_PAD") {
+        *gamepro_bridge::run::lock(&hid::ONLY) = part;
+    }
     match arg.as_str() {
         "xbox" => return xbox(),
         "e2e" => return e2e(),
@@ -21,14 +25,14 @@ fn main() -> anyhow::Result<()> {
         _ => {}
     }
     let Some(pad) = hid::find()? else { anyhow::bail!("геймпад не найден") };
-    println!("{:?} in={} out={}", pad.link, pad.input_len, pad.output_len);
+    println!("{}", pad.info.details);
     println!("полный режим: {}", pad.enable_full_reports());
     if arg == "caps" {
-        println!("{}", pad.path);
+        println!("{}\n{:?}", pad.path, pad.strings());
         for r in pad.reports() {
             println!("{} {:#04x}: {} байт", r.0, r.1, r.2);
         }
-        for (id, len) in [(0xA3, 49), (0xA4, 14), (0x12, 16), (0x81, 7)] {
+        for (id, len) in [(0xA3, 49), (0xA4, 14), (0x12, 16), (0x81, 7), (0x20, 64)] {
             println!("настройка {id:#x}: {:02x?}", pad.feature(id, len));
         }
         return Ok(());
@@ -48,6 +52,7 @@ fn main() -> anyhow::Result<()> {
     let run = Duration::from_secs(arg.parse().unwrap_or(3));
     let (t, mut n, mut bad, mut last, mut gap) = (Instant::now(), 0u32, 0u32, None, Duration::ZERO);
     let mut buf = vec![0u8; pad.input_len.max(78)];
+    let full = if pad.link == Link::Bluetooth { pad.proto.motion().0 } else { 0 };
     let mut prev = Instant::now();
     while t.elapsed() < run {
         let len = pad.read(&mut buf, Duration::from_millis(500))?;
@@ -57,11 +62,11 @@ fn main() -> anyhow::Result<()> {
         }
         gap = gap.max(prev.elapsed());
         prev = Instant::now();
-        if buf[0] == 0x11 && crc32(0xA1, &buf[..74]).to_le_bytes() != buf[74..78] {
+        if len >= 78 && buf[0] == full && crc32(0xA1, &buf[..74]).to_le_bytes() != buf[74..78] {
             bad += 1;
         }
         n += 1;
-        let s = parse_input(pad.link, &buf[..len]);
+        let s = pad.proto.parse(&buf[..len]);
         let pressed = s.map(|s| Btn::ALL.into_iter().filter(|b| s.value(*b) > 0).collect::<Vec<_>>());
         if pressed != last {
             println!("{:?} {s:?} {pressed:?}", t.elapsed());
@@ -76,9 +81,9 @@ fn main() -> anyhow::Result<()> {
 fn shake(pad: &hid::Pad, time: Duration) -> anyhow::Result<f64> {
     let (t, mut prev, mut sum, mut n) = (Instant::now(), None::<[i32; 3]>, 0f64, 0u32);
     let mut buf = vec![0u8; pad.input_len.max(78)];
-    let off = if pad.link == Link::Usb { 1 } else { 3 } + 18;
+    let (full, off) = pad.proto.motion();
     while t.elapsed() < time {
-        if pad.read(&mut buf, Duration::from_millis(200))? == 0 || (pad.link == Link::Bluetooth && buf[0] != 0x11) {
+        if pad.read(&mut buf, Duration::from_millis(200))? == 0 || buf[0] != full {
             continue;
         }
         let a = [0, 2, 4].map(|i| i16::from_le_bytes([buf[off + i], buf[off + i + 1]]) as i32);
@@ -96,7 +101,7 @@ fn rumble(pad: &hid::Pad) -> anyhow::Result<()> {
     shake(pad, Duration::from_millis(300))?;
     println!("покой: {:.1}", shake(pad, sec)?);
     for (name, big, small) in [("левый", 255, 0), ("правый", 0, 255), ("стоп", 0, 0)] {
-        let r = build_output(pad.link, Output { big, small, rgb: [0, 0, 255] });
+        let r = pad.proto.output(Output { big, small, rgb: [0, 0, 255] });
         let res = pad.write(&r);
         std::thread::sleep(Duration::from_millis(300));
         println!("{name}: запись {res:?}, дрожание {:.1}", shake(pad, sec)?);
@@ -206,7 +211,7 @@ fn live() -> anyhow::Result<()> {
 /// Все режимы подсветки по 4 секунды, в конце пульсация, как при заряде 25 %.
 fn led(pad: &hid::Pad) -> anyhow::Result<()> {
     let mut c = Config { light_speed: 80, ..Default::default() };
-    let show = |rgb| pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
+    let show = |rgb| pad.write(&pad.proto.output(Output { rgb, ..Default::default() }));
     for (effect, name) in Effect::ALL.into_iter().chain([(Effect::Steady, "низкий заряд")]) {
         c.effect = effect;
         let (t, mut n, mut seen) = (Instant::now(), 0, std::collections::BTreeSet::new());
@@ -245,7 +250,7 @@ fn watch() -> anyhow::Result<()> {
         };
         say(format!("геймпад на связи: {:?}", pad.link));
         let mut buf = vec![0u8; pad.input_len.max(78)];
-        let off = if pad.link == Link::Usb { 1 } else { 3 } + 18;
+        let off = pad.proto.motion().1;
         let (mut prev, mut sum, mut n) = (None::<[i32; 3]>, 0f64, 0u32);
         let (mut tick, mut last) = (Instant::now(), Instant::now());
         let mut battery = None;
@@ -257,7 +262,7 @@ fn watch() -> anyhow::Result<()> {
                         say(format!("пауза связи {} мс", last.elapsed().as_millis()));
                     }
                     last = Instant::now();
-                    if let Some(b) = parse_input(pad.link, &buf[..len]).and_then(|s| s.battery) {
+                    if let Some(b) = pad.proto.parse(&buf[..len]).and_then(|s| s.battery) {
                         if battery != Some(b) {
                             say(format!("заряд {b}%"));
                             battery = Some(b);

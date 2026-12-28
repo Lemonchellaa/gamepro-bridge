@@ -7,20 +7,20 @@ use anyhow::{bail, Context, Result};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const VERSION: u16 = 0x0111;
-const REQ_DEVLIST: u16 = 0x8005;
-const REQ_IMPORT: u16 = 0x8003;
-const CMD_SUBMIT: u32 = 1;
-const CMD_UNLINK: u32 = 2;
+pub const REQ_DEVLIST: u16 = 0x8005;
+pub const REQ_IMPORT: u16 = 0x8003;
+pub const CMD_SUBMIT: u32 = 1;
+pub const CMD_UNLINK: u32 = 2;
 const RET_SUBMIT: u32 = 3;
 const RET_UNLINK: u32 = 4;
-const EPIPE: i32 = -32;
-const ECONNRESET: i32 = -104;
+pub const EPIPE: i32 = -32;
+pub const ECONNRESET: i32 = -104;
 const BUS_ID: &str = "1-1";
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -66,19 +66,35 @@ struct Shared {
     rumbled: Arc<Signal>,
 }
 
+fn driver() -> Result<PathBuf> {
+    let exe = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
+        .join(r"USBip\usbip.exe");
+    if !exe.exists() {
+        bail!(tr("не установлен драйвер USBip (usbip-win2)"));
+    }
+    Ok(exe)
+}
+
+fn attach(exe: &Path, port: u16) -> Result<()> {
+    run(exe, &["-t", &port.to_string(), "attach", "-r", "127.0.0.1", "-b", BUS_ID, "--once"], Duration::from_secs(10))
+        .context(tr("USBip не подключил виртуальный геймпад"))?;
+    Ok(())
+}
+
+/// Подключает к Windows устройство, которое отвечает на этом порту.
+pub fn attach_port(port: u16) -> Result<()> {
+    attach(&driver()?, port)
+}
+
 pub struct VirtualPad {
     shared: Arc<Shared>,
 }
 
 impl VirtualPad {
     pub fn plug(rumbled: Arc<Signal>) -> Result<Self> {
-        let exe = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
-            .join(r"USBip\usbip.exe");
-        if !exe.exists() {
-            bail!(tr("не установлен драйвер USBip (usbip-win2)"));
-        }
+        let exe = driver()?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let port = listener.local_addr()?.port().to_string();
+        let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let pad = Self { shared: Arc::new(Shared { rumbled, ..Default::default() }) };
         let shared = pad.shared.clone();
@@ -96,8 +112,7 @@ impl VirtualPad {
                 }
             }
         });
-        run(&exe, &["-t", &port, "attach", "-r", "127.0.0.1", "-b", BUS_ID, "--once"], Duration::from_secs(10))
-            .context(tr("USBip не подключил виртуальный геймпад"))?;
+        attach(&exe, port)?;
         let start = Instant::now();
         while !pad.connected() {
             if start.elapsed() > Duration::from_secs(5) {
@@ -141,11 +156,11 @@ impl Drop for VirtualPad {
     }
 }
 
-fn be32(b: &[u8], at: usize) -> u32 {
+pub fn be32(b: &[u8], at: usize) -> u32 {
     u32::from_be_bytes(b[at..at + 4].try_into().unwrap())
 }
 
-fn ret_submit(seq: u32, status: i32, actual: usize, data: &[u8]) -> Vec<u8> {
+pub fn ret_submit(seq: u32, status: i32, actual: usize, data: &[u8]) -> Vec<u8> {
     let mut r = vec![0u8; 48];
     r[0..4].copy_from_slice(&RET_SUBMIT.to_be_bytes());
     r[4..8].copy_from_slice(&seq.to_be_bytes());
@@ -155,7 +170,7 @@ fn ret_submit(seq: u32, status: i32, actual: usize, data: &[u8]) -> Vec<u8> {
     r
 }
 
-fn ret_unlink(seq: u32, status: i32) -> Vec<u8> {
+pub fn ret_unlink(seq: u32, status: i32) -> Vec<u8> {
     let mut r = vec![0u8; 48];
     r[0..4].copy_from_slice(&RET_UNLINK.to_be_bytes());
     r[4..8].copy_from_slice(&seq.to_be_bytes());
@@ -163,7 +178,8 @@ fn ret_unlink(seq: u32, status: i32) -> Vec<u8> {
     r
 }
 
-fn device_info() -> Vec<u8> {
+/// Описание устройства: [изготовитель, модель, версия], класс, число интерфейсов.
+pub fn device_info(ids: [u16; 3], class: [u8; 3], interfaces: u8) -> Vec<u8> {
     let mut d = vec![0u8; 256 + 32];
     d[..11].copy_from_slice(b"/gamepro/1-");
     d[11] = b'1';
@@ -171,14 +187,19 @@ fn device_info() -> Vec<u8> {
     for v in [1u32, 1, 2] {
         d.extend(v.to_be_bytes()); // шина, устройство, full speed
     }
-    for v in [xpad::VID, xpad::PID, xpad::BCD] {
+    for v in ids {
         d.extend(v.to_be_bytes());
     }
-    d.extend([0xFF, 0xFF, 0xFF, 1, 1, xpad::INTERFACES.len() as u8]);
+    d.extend(class);
+    d.extend([1, 1, interfaces]);
     d
 }
 
-fn op_reply(code: u16, status: u32) -> Vec<u8> {
+fn xbox_info() -> Vec<u8> {
+    device_info([xpad::VID, xpad::PID, xpad::BCD], [0xFF; 3], xpad::INTERFACES.len() as u8)
+}
+
+pub fn op_reply(code: u16, status: u32) -> Vec<u8> {
     let mut r = VERSION.to_be_bytes().to_vec();
     r.extend((code & 0x7FFF).to_be_bytes());
     r.extend(status.to_be_bytes());
@@ -195,7 +216,7 @@ fn serve(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
         REQ_DEVLIST => {
             let mut r = op_reply(REQ_DEVLIST, 0);
             r.extend(1u32.to_be_bytes());
-            r.extend(device_info());
+            r.extend(xbox_info());
             for i in xpad::INTERFACES {
                 r.extend([i[0], i[1], i[2], 0]);
             }
@@ -211,7 +232,7 @@ fn serve(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
                     return s.write_all(&op_reply(REQ_IMPORT, 1));
                 }
                 let mut r = op_reply(REQ_IMPORT, 0);
-                r.extend(device_info());
+                r.extend(xbox_info());
                 s.write_all(&r)?;
                 st.pending.clear();
                 st.dirty = st.report.is_some();

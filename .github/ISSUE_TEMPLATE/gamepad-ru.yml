@@ -1,0 +1,34 @@
+name: "Геймпад: что работает"
+description: "Расскажите, как программа работает с вашим геймпадом"
+body:
+  - type: markdown
+    attributes:
+      value: "Проверьте, что возможно, и отметьте галочками то, что работает."
+  - type: input
+    id: model
+    attributes:
+      label: "Модель геймпада"
+      description: "Как написано на коробке или корпусе"
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: "Что работает"
+      options:
+        - label: "Кнопки и стики"
+        - label: "Курки L2 и R2"
+        - label: "Вибрация: левый мотор сильный, правый мелкий"
+        - label: "Цвет подсветки меняется"
+        - label: "Тачпад двигает курсор"
+        - label: "Процент заряда похож на правду"
+  - type: textarea
+    id: problems
+    attributes:
+      label: "Что не так"
+      placeholder: "Например: вибрация не выключается, цвет не меняется"
+  - type: input
+    id: details
+    attributes:
+      label: "Данные из программы"
+      description: "Заполняются сами. Адреса геймпада и личных данных здесь нет."

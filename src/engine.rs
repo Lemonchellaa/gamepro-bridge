@@ -2,10 +2,11 @@
 
 use crate::battery::Battery;
 use crate::config::Config;
-use crate::ds4::{build_output, parse_input, Btn, Link, Output, PadState};
+use crate::ds4::{Btn, Link, Output, PadState};
 use crate::lang::trf;
 use crate::light::{clock, Now};
 use crate::log::log;
+use crate::model::PadInfo;
 use crate::run::{boost_thread, lock, Signal};
 use crate::touch::{self, Mouse};
 use crate::usbip::VirtualPad;
@@ -30,6 +31,8 @@ const LIGHT_STEP: Duration = Duration::from_millis(40);
 const MOTOR_STEP: Duration = Duration::from_millis(8);
 /// Работающие моторы напоминаем: DS4 сам гасит долгую вибрацию.
 const MOTOR_REPEAT: Duration = Duration::from_secs(1);
+/// Цвет тоже напоминаем: Steam и игры перекрашивают геймпад, если видят его.
+const LIGHT_REPEAT: Duration = Duration::from_secs(3);
 /// Как часто проверять остальное (заряд, зависшая вибрация), если сигналов нет.
 const IDLE: Duration = Duration::from_millis(250);
 
@@ -42,6 +45,7 @@ pub enum Motor {
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub link: Option<Link>,
+    pub pad: Option<Arc<PadInfo>>,
     pub xbox: bool,
     pub state: PadState,
     pub motors: (u8, u8),
@@ -125,16 +129,16 @@ impl Drop for Engine {
     }
 }
 
-/// Сколько выждать после прошлой отправки `old`, прежде чем слать `new`; `None` — слать нечего.
-fn pause_before(old: Output, new: Output) -> Option<Duration> {
+/// Сколько выждать после прошлой отправки `old`, прежде чем слать `new`.
+fn pause_before(old: Output, new: Output) -> Duration {
     if (old.big, old.small) != (new.big, new.small) {
-        Some(MOTOR_STEP)
+        MOTOR_STEP
     } else if old.rgb != new.rgb {
-        Some(LIGHT_STEP)
+        LIGHT_STEP
     } else if (new.big | new.small) != 0 {
-        Some(MOTOR_REPEAT)
+        MOTOR_REPEAT
     } else {
-        None
+        LIGHT_REPEAT
     }
 }
 
@@ -166,7 +170,8 @@ impl Shared {
                 Ok(Some(pad)) => {
                     lost = None;
                     lock(&self.status).error = None;
-                    log(&format!("геймпад подключён: {:?}", pad.link));
+                    log(&format!("геймпад подключён: {}", pad.info.details));
+                    lock(&self.status).pad = Some(Arc::new(pad.info.clone()));
                     self.session(Arc::new(pad));
                     let mut st = lock(&self.status);
                     *st = Status { xbox: st.xbox, ..Default::default() };
@@ -252,7 +257,7 @@ impl Shared {
                         asked = Instant::now();
                         pad.enable_full_reports();
                     }
-                    if let Some(s) = parse_input(pad.link, &buf[..n]) {
+                    if let Some(s) = pad.proto.parse(&buf[..n]) {
                         if fresh.elapsed() > STALE {
                             log(&format!("пауза связи {} мс", fresh.elapsed().as_millis()));
                         }
@@ -321,27 +326,25 @@ impl Shared {
     }
 
     fn output_loop(&self, pad: &hid::Pad, done: &AtomicBool) {
+        if let Some(r) = pad.proto.greeting() {
+            let _ = pad.write(&r);
+        }
         let mut sent: Option<(Output, Instant)> = None;
         while !done.load(Ordering::Relaxed) {
             let (o, mut next) = self.wanted_output();
-            let wait =
-                sent.map_or(Some(Duration::ZERO), |(p, t)| pause_before(p, o).map(|w| w.saturating_sub(t.elapsed())));
-            match wait {
-                Some(Duration::ZERO) => {
-                    if pad.write(&build_output(pad.link, o)).is_ok() {
-                        sent = Some((o, Instant::now()));
-                        lock(&self.status).motors = (o.big, o.small);
-                    } else {
-                        std::thread::sleep(Duration::from_millis(200));
-                    }
-                }
-                Some(w) => next = next.min(w),
-                None => {}
+            let wait = sent.map_or(Duration::ZERO, |(p, t)| pause_before(p, o).saturating_sub(t.elapsed()));
+            if !wait.is_zero() {
+                next = next.min(wait);
+            } else if pad.write(&pad.proto.output(o)).is_ok() {
+                sent = Some((o, Instant::now()));
+                lock(&self.status).motors = (o.big, o.small);
+            } else {
+                std::thread::sleep(Duration::from_millis(200));
             }
             self.wake.wait(next.max(Duration::from_millis(1)));
         }
         let rgb = lock(&self.cfg).led(Now::default());
-        let _ = pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
+        let _ = pad.write(&pad.proto.output(Output { rgb, ..Default::default() }));
     }
 }
 
@@ -353,11 +356,11 @@ mod tests {
     fn output_is_sent_only_when_needed() {
         let still = Output { rgb: [1, 2, 3], ..Default::default() };
         let buzz = Output { big: 9, ..still };
-        assert_eq!(pause_before(still, still), None);
-        assert_eq!(pause_before(still, Output { rgb: [9, 9, 9], ..still }), Some(LIGHT_STEP));
-        assert_eq!(pause_before(buzz, buzz), Some(MOTOR_REPEAT));
+        assert_eq!(pause_before(still, still), LIGHT_REPEAT);
+        assert_eq!(pause_before(still, Output { rgb: [9, 9, 9], ..still }), LIGHT_STEP);
+        assert_eq!(pause_before(buzz, buzz), MOTOR_REPEAT);
         // Остановка мотора важнее цвета.
-        assert_eq!(pause_before(buzz, Output { rgb: [9, 9, 9], ..still }), Some(MOTOR_STEP));
+        assert_eq!(pause_before(buzz, Output { rgb: [9, 9, 9], ..still }), MOTOR_STEP);
     }
 
     #[test]

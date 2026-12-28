@@ -56,7 +56,7 @@ impl Btn {
     }
 }
 
-/// Палец на тачпаде: 0–1919 вправо, 0–941 вниз. `id` новый у каждого касания.
+/// Палец на тачпаде: 0–1919 вправо, 0–941 вниз (у DualSense до 1079). `id` новый у каждого касания.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Finger {
     pub id: u8,
@@ -106,6 +106,31 @@ impl PadState {
         }
     }
 
+    /// Кнопки из трёх байт, общих для DualShock 4 и DualSense.
+    pub(crate) fn set_buttons(&mut self, d: &[u8]) {
+        let hat = d[0] & 0x0F;
+        self.set(Btn::Up, matches!(hat, 7 | 0 | 1));
+        self.set(Btn::Right, matches!(hat, 1..=3));
+        self.set(Btn::Down, matches!(hat, 3..=5));
+        self.set(Btn::Left, matches!(hat, 5..=7));
+        for (byte, mask, b) in [
+            (0, 0x10, Btn::Square),
+            (0, 0x20, Btn::Cross),
+            (0, 0x40, Btn::Circle),
+            (0, 0x80, Btn::Triangle),
+            (1, 0x01, Btn::L1),
+            (1, 0x02, Btn::R1),
+            (1, 0x10, Btn::Share),
+            (1, 0x20, Btn::Options),
+            (1, 0x40, Btn::L3),
+            (1, 0x80, Btn::R3),
+            (2, 0x01, Btn::Ps),
+            (2, 0x02, Btn::Touch),
+        ] {
+            self.set(b, d[byte] & mask != 0);
+        }
+    }
+
     /// Сила нажатия: у курков аналоговая, у остальных кнопок 0 или 255.
     pub fn value(&self, b: Btn) -> u8 {
         match b {
@@ -115,6 +140,15 @@ impl PadState {
             _ => 0,
         }
     }
+}
+
+/// Четыре байта пальца; `bottom` — нижняя строка тачпада.
+pub(crate) fn finger(f: &[u8], bottom: u16) -> Option<Finger> {
+    (f[0] & 0x80 == 0).then(|| Finger {
+        id: f[0],
+        x: (f[1] as u16 | (f[2] as u16 & 0x0F) << 8).min(1919),
+        y: ((f[2] >> 4) as u16 | (f[3] as u16) << 4).min(bottom),
+    })
 }
 
 pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
@@ -128,27 +162,7 @@ pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
         return None;
     }
     let mut s = PadState { lx: d[0], ly: d[1], rx: d[2], ry: d[3], l2: d[7], r2: d[8], ..Default::default() };
-    let hat = d[4] & 0x0F;
-    s.set(Btn::Up, matches!(hat, 7 | 0 | 1));
-    s.set(Btn::Right, matches!(hat, 1..=3));
-    s.set(Btn::Down, matches!(hat, 3..=5));
-    s.set(Btn::Left, matches!(hat, 5..=7));
-    for (byte, mask, b) in [
-        (4, 0x10, Btn::Square),
-        (4, 0x20, Btn::Cross),
-        (4, 0x40, Btn::Circle),
-        (4, 0x80, Btn::Triangle),
-        (5, 0x01, Btn::L1),
-        (5, 0x02, Btn::R1),
-        (5, 0x10, Btn::Share),
-        (5, 0x20, Btn::Options),
-        (5, 0x40, Btn::L3),
-        (5, 0x80, Btn::R3),
-        (6, 0x01, Btn::Ps),
-        (6, 0x02, Btn::Touch),
-    ] {
-        s.set(b, d[byte] & mask != 0);
-    }
+    s.set_buttons(&d[4..7]);
     if full {
         let level = d[29] & 0x0F;
         s.charging = d[29] & 0x10 != 0;
@@ -158,14 +172,7 @@ pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
             Some(n @ 1..=4) => 33 + 9 * (*n as usize - 1),
             _ => 33,
         };
-        s.touch = [1, 5].map(|i| {
-            let f = d.get(last + i..last + i + 4)?;
-            (f[0] & 0x80 == 0).then(|| Finger {
-                id: f[0],
-                x: (f[1] as u16 | (f[2] as u16 & 0x0F) << 8).min(1919),
-                y: ((f[2] >> 4) as u16 | (f[3] as u16) << 4).min(941),
-            })
-        });
+        s.touch = [1, 5].map(|i| finger(d.get(last + i..last + i + 4)?, 941));
     }
     Some(s)
 }

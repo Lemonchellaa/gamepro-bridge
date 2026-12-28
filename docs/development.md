@@ -2,7 +2,7 @@
 
 ## Как это устроено
 
-1. `hid.rs` и `ds4.rs` читают отчёты геймпада: GPS13B представляется как DualShock 4.
+1. `hid.rs` находит геймпад, `model.rs` определяет модель, `ds4.rs` и `ds5.rs` разбирают и собирают отчёты DualShock 4 и DualSense. GPS13B представляется как DualShock 4, отличить его помогает придуманный адрес Bluetooth.
 2. `config.rs` переводит кнопки, курки и стики в состояние Xbox 360 с учётом переназначений и мёртвой зоны.
 3. `usbip.rs` и `xpad.rs` отвечают драйверу usbip-win2 по протоколу USB/IP так, как отвечал бы проводной Xbox 360.
 4. `engine.rs` связывает потоки и отправляет геймпаду вибрацию и цвет.
@@ -43,6 +43,12 @@ cargo test --lib
 | `mouse` | двигает курсор и возвращает обратно |
 | `caps` | перечисляет отчёты геймпада |
 
+Если геймпадов несколько, выберите нужный переменной `GPB_PAD`: `vid_054c` по кабелю, `00001124` по Bluetooth.
+
+### Без геймпада
+
+`cargo run --bin fakepad -- dualsense` подключает к Windows поддельный геймпад по USB и проверяет весь путь: модель, кнопки, стики, заряд, тачпад, вибрацию и цвет. Есть `dualsense`, `old` (старая прошивка DualSense), `edge`, `ds4` и `copy` (копия DualShock 4). Нужен usbip-win2, каждая проверка длится около 10 секунд.
+
 ## Снимки окна
 
 Окно можно показать без геймпада и в любом состоянии: `cargo build --features demo`, затем
@@ -66,5 +72,5 @@ GitHub до минуты отдаёт прежний список релизов
 Поднимите `version` в `Cargo.toml` и опишите изменения в `docs/releases`. Описание делится на части «# Русский», «# Українська» и «# English», программа покажет нужную. Сделайте коммит и запустите
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.5.0.md
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.6.0.md
 ```

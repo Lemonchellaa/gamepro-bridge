@@ -7,6 +7,7 @@ use gamepro_bridge::ds4::{Btn, Finger, Link};
 use gamepro_bridge::engine::{Engine, Status};
 use gamepro_bridge::lang::{tr, Lang};
 use gamepro_bridge::light::Effect;
+use gamepro_bridge::model::{Model, PadInfo};
 use gamepro_bridge::update::{Phase, Release, Updater};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -52,6 +53,13 @@ pub fn shared() -> Shared {
         Some("usb") => Some(Link::Usb),
         _ => Some(Link::Bluetooth),
     };
+    let model = match get("model").as_deref() {
+        Some("ds4") => Model::DualShock4,
+        Some("ds5") => Model::DualSense,
+        Some("edge") => Model::DualSenseEdge,
+        _ => Model::Gps13b,
+    };
+    st.pad = st.link.map(|_| Arc::new(PadInfo { model, details: String::new() }));
     st.state.battery = num("battery").map(|b| b as u8);
     st.state.charging = num("charging") == Some(1);
     for b in get("press").iter().flat_map(|v| v.split(',')) {
@@ -64,8 +72,8 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.6.0".into();
-    release.notes = include_str!("../docs/releases/0.5.0.md").into();
+    release.version = "0.7.0".into();
+    release.notes = include_str!("../docs/releases/0.6.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),

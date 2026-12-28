@@ -17,7 +17,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const REPO: &str = "Lemonchellaa/gamepro-bridge";
+pub const REPO: &str = "Lemonchellaa/gamepro-bridge";
 const ASSET: &str = "GameProBridge.exe";
 /// Локальный релиз для проверки обновления, задаётся только при сборке.
 const TEST_RELEASE: Option<&str> = option_env!("GPB_RELEASE");

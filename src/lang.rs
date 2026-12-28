@@ -45,6 +45,11 @@ fn find(ru: &str, l: Lang) -> Option<&'static str> {
     Some(row[l as usize])
 }
 
+/// Одно из трёх по выбранному языку: русский, украинский, английский.
+pub fn pick<T: Copy>(all: [T; 3]) -> T {
+    all[get() as usize]
+}
+
 /// Надпись на выбранном языке. Чего нет в таблице, остаётся как есть.
 pub fn tr(ru: &'static str) -> &'static str {
     match get() {
@@ -135,7 +140,27 @@ const TEXT: &[[&str; 3]] = &[
     ["Настройки не сохранились: {}", "Налаштування не збереглися: {}", "Settings were not saved: {}"],
     ["Скрыть", "Приховати", "Hide"],
     ["Подключаю Xbox 360…", "Підключаю Xbox 360…", "Connecting Xbox 360…"],
-    ["Жду геймпад", "Чекаю на геймпад", "Waiting for gamepad"],
+    ["Не подключён", "Не підключено", "Not connected"],
+    // Окошко о геймпаде
+    ["Геймпад", "Геймпад", "Gamepad"],
+    ["О геймпаде", "Про геймпад", "About the gamepad"],
+    ["Другой", "Інший", "Other"],
+    ["Как он называется", "Як він називається", "What it is called"],
+    ["Эти геймпады представляются компьютеру одинаково. Если название неверное, поправьте его.",
+     "Ці геймпади називають себе комп’ютеру однаково. Якщо назва хибна, виправте її.",
+     "These gamepads look the same to a computer. If the name is wrong, change it."],
+    ["Модель проверена", "Модель перевірено", "Tested model"],
+    ["Программу делали и проверяли на этом геймпаде.",
+     "Програму створено й перевірено на цьому геймпаді.",
+     "The app was made for this gamepad and tested on it."],
+    ["Экспериментальная поддержка", "Експериментальна підтримка", "Experimental support"],
+    ["На настоящем геймпаде этой модели программу ещё не проверяли. Попробуйте кнопки, вибрацию и подсветку и расскажите, что работает.",
+     "На справжньому геймпаді цієї моделі програму ще не перевіряли. Спробуйте кнопки, вібрацію та підсвічування й розкажіть, що працює.",
+     "The app has not been tested on a real gamepad of this model yet. Try the buttons, rumble and lighting and tell us what works."],
+    ["Рассказать на GitHub", "Розповісти на GitHub", "Report on GitHub"],
+    ["Откроется страница с формой. Отправите её вы сами.",
+     "Відкриється сторінка з формою. Надішлете її ви самі.",
+     "A page with a form will open. Nothing is sent until you submit it."],
     ["Нажмите PS", "Натисніть PS", "Press PS"],
     ["чтобы подключить геймпад", "щоб підключити геймпад", "to connect the gamepad"],
     ["заряжается", "заряджається", "charging"],
@@ -226,7 +251,7 @@ const TEXT: &[[&str; 3]] = &[
 mod tests {
     use super::*;
 
-    const SOURCES: [&str; 10] = [
+    const SOURCES: [&str; 11] = [
         include_str!("ui.rs"),
         include_str!("tray.rs"),
         include_str!("main.rs"),
@@ -237,6 +262,7 @@ mod tests {
         include_str!("run.rs"),
         include_str!("update.rs"),
         include_str!("usbip.rs"),
+        include_str!("model.rs"),
     ];
 
     /// Строки в кавычках из кода без комментариев и тестов.

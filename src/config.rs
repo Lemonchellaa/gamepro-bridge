@@ -3,6 +3,7 @@
 use crate::ds4::{Btn, PadState};
 use crate::lang::{self, tr, Lang};
 use crate::light::Effect;
+use crate::model::Model;
 use crate::touch::Rules;
 use crate::xpad::{btn, XState};
 use serde::{Deserialize, Serialize};
@@ -132,6 +133,8 @@ pub struct Config {
     pub close_to_tray: bool,
     /// Тёмная тема; `None` — как в Windows.
     pub dark: Option<bool>,
+    /// Название геймпада, похожего на DualShock 4; `None` — определить самой программе.
+    pub model: Option<Model>,
     /// Язык окна; `None` — как в Windows.
     pub lang: Option<Lang>,
 }
@@ -152,6 +155,7 @@ impl Default for Config {
             touch_tap: true,
             close_to_tray: true,
             dark: None,
+            model: None,
             lang: None,
         }
     }
@@ -161,6 +165,11 @@ impl Config {
     /// Включает выбранный язык или язык Windows.
     pub fn apply_lang(&self) {
         lang::set(self.lang.unwrap_or_else(Lang::system));
+    }
+
+    /// Какую модель показать, если программа определила `found`.
+    pub fn shown_model(&self, found: Model) -> Model {
+        self.model.filter(|m| Model::ALIKE.contains(m) && Model::ALIKE.contains(&found)).unwrap_or(found)
     }
 
     pub fn path() -> PathBuf {

@@ -1,12 +1,14 @@
 pub mod battery;
 pub mod config;
 pub mod ds4;
+pub mod ds5;
 pub mod engine;
 pub mod hid;
 pub mod hidhide;
 pub mod lang;
 pub mod light;
 pub mod log;
+pub mod model;
 pub mod run;
 pub mod shapes;
 pub mod theme;

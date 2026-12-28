@@ -22,6 +22,7 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 ## Features
 
 - **Rumble.** Left and right motors work independently, strength goes from 0 to 150%, and you can test them from the window.
+- **Gamepads.** The model is detected automatically. The GPS13B is tested; DualShock 4, DualSense and DualSense Edge support is experimental for now.
 - **Buttons.** Remap any of them, including the triggers and the touchpad press. Stick dead zone is adjustable.
 - **Lighting.** 12 colors plus a custom hue, brightness, and six modes: steady, breathing, rainbow, battery, rumble and off.
 - **Touchpad as a mouse.** Move the cursor, click, drag, and scroll with two fingers.
@@ -118,6 +119,22 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/panel-pad.png" alt="About the gamepad">
+
+**About the gamepad**<br>Click the name to correct it or to report what works.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/lang.png" alt="Languages">
+
+**Languages**<br>English, Ukrainian and Russian.
+
+</td>
+</tr>
 </table>
 
 ## Installation
@@ -143,6 +160,18 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 | Tap or press | left mouse button |
 | Tap or press with two fingers | right mouse button |
 | Press and move | drag |
+
+## Supported gamepads
+
+| Gamepad | Bluetooth | USB |
+| --- | --- | --- |
+| GamePro GPS13B | tested | battery and rumble tested |
+| DualShock 4 and lookalikes | not tested | virtual gamepad only |
+| DualSense, DualSense Edge | not tested | virtual gamepad only |
+
+“Virtual gamepad only” means that Windows saw a fake gamepad sending the same reports. Buttons, rumble, light bar, touchpad and battery passed, but a real one may behave differently. On the DualSense, adaptive triggers, the microphone button and the Edge paddles do not work yet.
+
+Do you have one of these? [Tell us what works](https://github.com/Lemonchellaa/gamepro-bridge/issues/new?template=gamepad-en.yml). You can also open the form from the app by clicking the gamepad name.
 
 ## FAQ
 
@@ -170,7 +199,14 @@ Open the “Touchpad” tile and turn off “Mouse”.
 <details>
 <summary><b>Will another gamepad work?</b></summary>
 
-The app has only been tested with the GPS13B over Bluetooth. It also detects other gamepads that identify as a DualShock 4, but they have not been tested.
+See [Supported gamepads](#supported-gamepads). Gamepads with an Xbox (XInput) mode do not need this app because games already see them.
+
+</details>
+
+<details>
+<summary><b>The light changes color for a couple of seconds</b></summary>
+
+Steam or a game recolors it when it sees the real gamepad. The app restores your color within 3 seconds. To prevent this completely, hide the gamepad in HidHide.
 
 </details>
 

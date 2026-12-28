@@ -8,6 +8,7 @@ use gamepro_bridge::ds4::{Btn, Link};
 use gamepro_bridge::engine::{Motor, Status};
 use gamepro_bridge::lang::{self, tr, trf, Lang};
 use gamepro_bridge::light::{clock, hue_color, hue_of, Effect, Now};
+use gamepro_bridge::model::Model;
 use gamepro_bridge::run::lock;
 use gamepro_bridge::shapes::{cookie, rounded, Radii, Spring, COLOR, FAST, SLOW};
 use gamepro_bridge::theme::Palette;
@@ -46,6 +47,7 @@ const COLORS: [(&str, [u8; 3]); 12] = [
 enum Panel {
     Light,
     Touch,
+    Pad,
 }
 
 /// Левый верхний угол рисунка геймпада (520×318) в окне.
@@ -125,6 +127,8 @@ pub struct App {
     unsaved: bool,
     autostart: bool,
     selected: Btn,
+    /// Последний подключённый геймпад.
+    model: Option<Model>,
     note: Option<String>,
     /// Мотор, который проверяют кнопкой, и когда проверка кончится.
     testing: Option<(Motor, Instant)>,
@@ -169,6 +173,7 @@ impl App {
             unsaved: false,
             autostart: window::autostart(),
             selected: Btn::Cross,
+            model: None,
             note,
             testing: None,
             shapes: Shapes::new(),
@@ -200,6 +205,7 @@ impl App {
         self.panel = match get("open").as_deref() {
             Some("light") => Some(Panel::Light),
             Some("touch") => Some(Panel::Touch),
+            Some("pad") => Some(Panel::Pad),
             _ => None,
         };
         self.autostart = get("auto").as_deref() != Some("0");
@@ -276,6 +282,9 @@ impl eframe::App for App {
         let status = lock(&self.shared.engine).status();
         let before = self.cfg.clone();
         self.repaint_theme(ctx);
+        if let Some(p) = &status.pad {
+            self.model = Some(self.cfg.shown_model(p.model));
+        }
 
         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
             self.title_bar(ui);
@@ -289,6 +298,7 @@ impl eframe::App for App {
         match self.panel {
             Some(Panel::Light) => self.light_panel(ctx),
             Some(Panel::Touch) => self.touch_panel(ctx),
+            Some(Panel::Pad) => self.pad_panel(ctx, &status),
             None => {}
         }
         if let (true, Some(r)) = (self.show_notes, self.shared.updater.available()) {
@@ -459,11 +469,22 @@ impl App {
                 }
             }
         } else {
-            ui.painter().text(pos2(40.0, 84.0), Align2::LEFT_CENTER, "GPS13B", wide(30.0), c(pal.ink));
+            let name = self.model.map_or(tr("Геймпад"), Model::name);
+            let t = ui.painter().text(pos2(40.0, 84.0), Align2::LEFT_CENTER, name, wide(30.0), c(pal.ink));
+            if st.pad.is_some() {
+                let a = pos2(t.right() + 16.0, 86.0);
+                let tri = vec![a + vec2(-6.0, -3.0), a + vec2(6.0, -3.0), a + vec2(0.0, 3.5)];
+                ui.painter().add(Shape::convex_polygon(tri, c(pal.dim), Stroke::NONE));
+                let area = Rect::from_min_max(pos2(30.0, 64.0), pos2(a.x + 14.0, 104.0));
+                let about = w::info(tr("О геймпаде"));
+                if w::hit(ui, area, "pad", about, 18.0).on_hover_text(tr("О геймпаде")).clicked() {
+                    self.panel = Some(Panel::Pad);
+                }
+            }
             let (text, icon, fill, ink) = match (on, st.xbox) {
                 (true, true) => ("Xbox 360", Some(Icon::Check), pal.ter_box, pal.on_ter_box),
                 (true, false) => (tr("Подключаю Xbox 360…"), None, pal.sec_box, pal.on_sec_box),
-                _ => (tr("Жду геймпад"), None, pal.sec_box, pal.on_sec_box),
+                _ => (tr("Не подключён"), None, pal.sec_box, pal.on_sec_box),
             };
             let g = ui.painter().layout_no_wrap(text.into(), bold(14.5), c(ink));
             let lead = if icon.is_some() { 38.0 } else { 16.0 };
@@ -617,7 +638,10 @@ impl App {
     }
 
     fn light_panel(&mut self, ctx: &Context) {
-        let open = self.dialog(ctx, tr("Подсветка"), vec2(576.0, 416.0), |me, ui, r| {
+        // Диоды вокруг стиков есть только у GPS13B.
+        let sticks = self.model.is_none_or(|m| m == Model::Gps13b);
+        let size = vec2(576.0, if sticks { 416.0 } else { 262.0 });
+        let open = self.dialog(ctx, tr("Подсветка"), size, |me, ui, r| {
             let pal = me.pal;
             let half = (r.width() - 24.0) / 2.0;
             let cell = |col: f32, y: f32, h: f32| {
@@ -649,6 +673,9 @@ impl App {
                 on,
             );
 
+            if !sticks {
+                return;
+            }
             let rows = [
                 (tr("Options + вниз"), tr("тускнеют, в конце гаснут совсем")),
                 (tr("Options + вверх"), tr("светят ярче")),
@@ -663,6 +690,68 @@ impl App {
                 plain(13.8),
                 c(pal.on_sec_box),
             );
+        });
+        if !open {
+            self.panel = None;
+        }
+    }
+
+    /// Что за геймпад подключён и насколько он проверен.
+    fn pad_panel(&mut self, ctx: &Context, st: &Status) {
+        let (Some(info), Some(shown)) = (&st.pad, self.model) else {
+            self.panel = None;
+            return;
+        };
+        let alike = Model::ALIKE.contains(&info.model);
+        let size = vec2(576.0, if alike { 386.0 } else { 250.0 });
+        let open = self.dialog(ctx, shown.name(), size, |me, ui, r| {
+            let pal = me.pal;
+            let mut y = r.top() + 74.0;
+            if alike {
+                let p = ui.painter();
+                p.text(pos2(r.left(), y + 8.0), Align2::LEFT_CENTER, tr("Как он называется"), bold(15.0), c(pal.ink));
+                let wide = (r.width() - 6.0) / 3.0;
+                for (i, m) in Model::ALIKE.into_iter().enumerate() {
+                    let cell = Rect::from_min_size(pos2(r.left() + (wide + 3.0) * i as f32, y + 26.0), vec2(wide, 40.0));
+                    let on = m == shown;
+                    let k = me.motion.on(("model", i), on, FAST);
+                    let fill = mix(c(pal.sec_box), c(pal.pri), k);
+                    let ink = mix(c(pal.on_sec_box), c(pal.on_pri), k);
+                    let left = lerp(if i == 0 { 20.0 } else { 7.0 }..=20.0, k);
+                    let right = lerp(if i == 2 { 20.0 } else { 7.0 }..=20.0, k);
+                    let name = if m == Model::Other { tr("Другой") } else { m.name() };
+                    if w::pill(ui, &mut me.motion, cell, name, fill, ink, left, right).clicked() {
+                        me.cfg.model = (m != info.model).then_some(m);
+                    }
+                }
+                let text =
+                    tr("Эти геймпады представляются компьютеру одинаково. Если название неверное, поправьте его.");
+                let g = ui.painter().layout(text.into(), plain(14.0), c(pal.dim), r.width());
+                ui.painter().galley(pos2(r.left(), y + 78.0), g, c(pal.dim));
+                y += 136.0;
+            }
+            let (title, text) = if shown.tested() {
+                (tr("Модель проверена"), tr("Программу делали и проверяли на этом геймпаде."))
+            } else {
+                (tr("Экспериментальная поддержка"), tr("На настоящем геймпаде этой модели программу ещё не проверяли. Попробуйте кнопки, вибрацию и подсветку и расскажите, что работает."))
+            };
+            let card = Rect::from_min_max(pos2(r.left(), y), pos2(r.right(), y + 86.0));
+            ui.painter().rect_filled(card, 20.0, c(pal.sec_box));
+            let ink = c(pal.on_sec_box);
+            ui.painter().text(card.min + vec2(18.0, 22.0), Align2::LEFT_CENTER, title, bold(15.0), ink);
+            let g = ui.painter().layout(text.into(), plain(14.0), ink, card.width() - 36.0);
+            ui.painter().galley(card.min + vec2(18.0, 38.0), g, ink);
+
+            let row = Rect::from_min_max(pos2(r.left(), r.bottom() - 66.0), pos2(r.right(), r.bottom() - 24.0));
+            let label = tr("Рассказать на GitHub");
+            let width = ui.painter().layout_no_wrap(label.into(), bold(14.5), ink).size().x + 44.0;
+            let button = row.with_min_x(row.right() - width);
+            if w::pill(ui, &mut me.motion, button, label, c(pal.pri), c(pal.on_pri), 21.0, 21.0).clicked() {
+                window::browse(&info.report_url(shown));
+            }
+            let text = tr("Откроется страница с формой. Отправите её вы сами.");
+            let g = ui.painter().layout(text.into(), plain(13.8), c(pal.dim), button.left() - r.left() - 20.0);
+            ui.painter().galley(pos2(r.left(), row.center().y - g.size().y / 2.0), g, c(pal.dim));
         });
         if !open {
             self.panel = None;
@@ -868,7 +957,8 @@ impl App {
             self.panel = Some(Panel::Touch);
         }
         if w::pill(ui, m, b, tr("Сбросить всё"), c(pal.sec_box), c(pal.on_sec_box), 32.0, 32.0).clicked() {
-            self.cfg = Config { dark: self.cfg.dark, lang: self.cfg.lang, ..Config::default() };
+            let (dark, lang, model) = (self.cfg.dark, self.cfg.lang, self.cfg.model);
+            self.cfg = Config { dark, lang, model, ..Config::default() };
             self.turns += 1;
         }
     }
@@ -1094,8 +1184,9 @@ impl App {
                     p.circle_filled(o + d * 10.0 * live, 18.0, cap);
                 }
                 Btn::Touch => {
+                    let bottom = st.pad.as_ref().map_or(Model::Gps13b, |p| p.model).touch_bottom() as f32;
                     for f in st.state.touch.iter().flatten() {
-                        let k = vec2(f.x as f32 / 1919.0, f.y as f32 / 941.0) - Vec2::splat(0.5);
+                        let k = vec2(f.x as f32 / 1919.0, f.y as f32 / bottom) - Vec2::splat(0.5);
                         p.circle_filled(o + k * (rect.size() - Vec2::splat(20.0)), 7.0, ink);
                     }
                 }

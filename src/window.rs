@@ -4,6 +4,7 @@ use std::ptr::null;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0};
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
@@ -99,6 +100,12 @@ pub fn set_autostart(on: bool) -> std::io::Result<()> {
             r => r,
         }
     }
+}
+
+/// Открывает страницу в браузере.
+pub fn browse(url: &str) {
+    let (verb, url) = (wide("open"), wide(url));
+    unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
 }
 
 /// winit уничтожает окно сообщением самому себе, поэтому после выхода из eframe

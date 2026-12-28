@@ -1,6 +1,7 @@
 //! Доступ к геймпаду через Win32 HID.
 
 use crate::ds4::Link;
+use crate::model::{Model, PadInfo, Protocol, PIDS, SONY};
 use crate::run::lock;
 use std::io;
 use std::ptr::{null, null_mut};
@@ -13,8 +14,8 @@ use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
-const SONY: u16 = 0x054C;
-const PIDS: [u16; 3] = [0x05C4, 0x09CC, 0x0BA0];
+/// Для диагностики: брать только геймпады, в пути которых есть эта строка.
+pub static ONLY: Mutex<String> = Mutex::new(String::new());
 
 struct Handle(HANDLE);
 unsafe impl Send for Handle {}
@@ -32,8 +33,11 @@ pub struct Pad {
     writing: Mutex<Handle>,
     pub link: Link,
     pub path: String,
+    pub proto: Protocol,
+    pub info: PadInfo,
     pub input_len: usize,
     pub output_len: usize,
+    feature_len: usize,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -68,7 +72,7 @@ fn candidate_paths() -> Vec<String> {
                     std::slice::from_raw_parts((detail as *const u8).add(4) as *const u16, (need as usize - 4) / 2);
                 let end = chars.iter().position(|c| *c == 0).unwrap_or(chars.len());
                 let path = String::from_utf16_lossy(&chars[..end]).to_lowercase();
-                if path.contains("054c") {
+                if path.contains("054c") && path.contains(lock(&ONLY).as_str()) {
                     out.push(path);
                 }
             }
@@ -127,27 +131,62 @@ fn open(path: &str) -> io::Result<Option<Pad>> {
             }
             Ok(Mutex::new(Handle(e)))
         };
-        Ok(Some(Pad {
+        let mut pad = Pad {
             file,
             reading: event()?,
             writing: event()?,
             link,
             path: path.into(),
+            proto: Protocol::new(link, false, false),
+            info: PadInfo { model: Model::Other, details: String::new() },
             input_len: caps.InputReportByteLength as usize,
             output_len: caps.OutputReportByteLength as usize,
-        }))
+            feature_len: caps.FeatureReportByteLength as usize,
+        };
+        pad.identify(attr.ProductID);
+        Ok(Some(pad))
     }
 }
 
 impl Pad {
-    /// Запрос калибровки переводит DS4 по Bluetooth в полный режим отчётов 0x11.
+    /// Определяет модель и прошивку.
+    fn identify(&mut self, pid: u16) {
+        let model = Model::detect(pid, self.address());
+        let word = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+        let mut new_rumble = false;
+        let firmware = if model.is_dualsense() {
+            self.feature(0x20, 64).map(|b| {
+                new_rumble = model == Model::DualSenseEdge || word(&b, 44) >= 0x0215;
+                format!("{:04x}, hw {:04x}{:04x}", word(&b, 44), word(&b, 26), word(&b, 24))
+            })
+        } else {
+            self.feature(0xA3, 49).map(|b| format!("{:04x}, hw {:04x}", word(&b, 41), word(&b, 35)))
+        };
+        self.proto = Protocol::new(self.link, model.is_dualsense(), new_rumble);
+        let details = format!(
+            "{SONY:04x}:{pid:04x} {:?}, {:?}, fw {}, reports {}/{}/{}",
+            self.link,
+            model,
+            firmware.as_deref().unwrap_or("?"),
+            self.input_len,
+            self.output_len,
+            self.feature_len
+        );
+        self.info = PadInfo { model, details };
+    }
+
+    /// Первый байт адреса Bluetooth: по нему видно, заводской он или придуманный.
+    fn address(&self) -> Option<u8> {
+        let serial = &self.strings()[2];
+        let known = serial.len() == 12 && serial.bytes().any(|c| c != b'0');
+        let first = known.then(|| u8::from_str_radix(serial.get(..2)?, 16).ok()).flatten();
+        // По кабелю серийного номера нет, адрес лежит в отдельном отчёте задом наперёд.
+        first.or_else(|| self.feature(0x12, 16).filter(|b| b[1..7] != [0; 6]).map(|b| b[6]))
+    }
+
+    /// Запрос калибровки переводит геймпад по Bluetooth в полный режим отчётов.
     pub fn enable_full_reports(&self) -> bool {
-        [0x02u8, 0x05].into_iter().any(|id| {
-            let mut b = [0u8; 64];
-            b[0] = id;
-            let len = if id == 0x02 { 37 } else { 41 };
-            unsafe { HidD_GetFeature(self.file.0, b.as_mut_ptr() as _, len) != 0 }
-        })
+        (!self.proto.dualsense && self.feature(0x02, 37).is_some()) || self.feature(0x05, 41).is_some()
     }
 
     /// `Ok(0)` — за отведённое время данных не было.
@@ -158,6 +197,11 @@ impl Pad {
     }
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
+        // По кабелю Windows принимает только отчёт объявленной длины (у DualSense Edge он длиннее).
+        let mut data = std::borrow::Cow::from(data);
+        if self.link == Link::Usb && data.len() < self.output_len {
+            data.to_mut().resize(self.output_len, 0);
+        }
         let n = self.transfer(&self.writing, Duration::from_millis(500), |h, ov| unsafe {
             WriteFile(h, data.as_ptr(), data.len() as u32, null_mut(), ov)
         })?;
@@ -230,10 +274,24 @@ impl Pad {
         out
     }
 
-    /// Читает отчёт настройки, ничего не меняя.
+    /// Имя, изготовитель и серийный номер (по Bluetooth это адрес), как их сообщает геймпад.
+    pub fn strings(&self) -> [String; 3] {
+        [HidD_GetProductString, HidD_GetManufacturerString, HidD_GetSerialNumberString].map(|get| {
+            let mut b = [0u16; 127];
+            if unsafe { get(self.file.0, b.as_mut_ptr() as _, size_of_val(&b) as u32) } == 0 {
+                return String::new();
+            }
+            String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())])
+        })
+    }
+
+    /// Читает отчёт настройки; буфер не короче `len`.
     pub fn feature(&self, id: u8, len: usize) -> Option<Vec<u8>> {
-        let mut b = vec![0u8; len];
-        b[0] = id;
-        (unsafe { HidD_GetFeature(self.file.0, b.as_mut_ptr() as _, len as u32) } != 0).then_some(b)
+        // Одним драйверам нужна точная длина, другим — наибольшая из объявленных.
+        [len, self.feature_len.max(len)].into_iter().find_map(|n| {
+            let mut b = vec![0u8; n];
+            b[0] = id;
+            (unsafe { HidD_GetFeature(self.file.0, b.as_mut_ptr() as _, n as u32) } != 0).then_some(b)
+        })
     }
 }

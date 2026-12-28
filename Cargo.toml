@@ -1,6 +1,6 @@
 [package]
 name = "gamepro-bridge"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "GamePro GPS13B как геймпад Xbox 360 с вибрацией"
 license = "MIT"
@@ -17,6 +17,10 @@ path = "src/main.rs"
 [[bin]]
 name = "probe"
 path = "src/bin/probe.rs"
+
+[[bin]]
+name = "fakepad"
+path = "src/bin/fakepad.rs"
 
 [dependencies]
 anyhow = "1"
@@ -40,6 +44,7 @@ features = [
     "Win32_System_IO",
     "Win32_System_Threading",
     "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_XboxController",
 ]
