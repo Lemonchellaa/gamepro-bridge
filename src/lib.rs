@@ -1,3 +1,4 @@
+pub mod battery;
 pub mod config;
 pub mod ds4;
 pub mod engine;

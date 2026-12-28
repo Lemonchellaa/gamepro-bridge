@@ -2,6 +2,7 @@
 //! `probe xbox` — виртуальный Xbox 360, `probe e2e` — весь путь,
 //! `probe live` — весь путь через уже запущенную программу, `probe led` — режимы подсветки.
 //! `probe caps` — какие отчёты объявляет геймпад, `probe touch` — касания тачпада.
+//! `probe battery` — как меняется заряд, который присылает геймпад.
 //! `probe mouse` — двигает курсор и возвращает обратно.
 //! `probe watch` — наблюдение за геймпадом во время игры, печатает только события.
 use gamepro_bridge::light::{Effect, Now};
@@ -31,6 +32,9 @@ fn main() -> anyhow::Result<()> {
             println!("настройка {id:#x}: {:02x?}", pad.feature(id, len));
         }
         return Ok(());
+    }
+    if arg == "battery" {
+        return battery(&pad);
     }
     if arg == "touch" {
         return touch(&pad);
@@ -362,5 +366,32 @@ fn mouse() -> anyhow::Result<()> {
     send(&[Move(-60, 0)]);
     std::thread::sleep(Duration::from_millis(50));
     println!("курсор: {a:?} -> {b:?} -> {:?}", at());
+    Ok(())
+}
+
+/// Заряд: 40 секунд, по строке в полсекунды — сколько раз пришёл каждый уровень.
+fn battery(pad: &hid::Pad) -> anyhow::Result<()> {
+    let mut buf = vec![0u8; pad.input_len.max(78)];
+    let off = if pad.link == Link::Usb { 1 } else { 3 };
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(40) {
+        let (t, mut seen, mut raw) = (Instant::now(), std::collections::BTreeMap::new(), (255u8, 0u8));
+        while t.elapsed() < Duration::from_millis(500) {
+            if pad.read(&mut buf, Duration::from_millis(100))? == 0 || (pad.link == Link::Bluetooth && buf[0] != 0x11) {
+                continue;
+            }
+            let d = &buf[off..];
+            *seen.entry(d[29]).or_insert(0) += 1;
+            raw = (raw.0.min(d[11]), raw.1.max(d[11]));
+        }
+        let seen: Vec<_> = seen.iter().map(|(v, n)| format!("{v:#04x}×{n}")).collect();
+        println!(
+            "{:>5.1} с  байт 29: {}  байт 11: {}..{}",
+            start.elapsed().as_secs_f32(),
+            seen.join(" "),
+            raw.0,
+            raw.1
+        );
+    }
     Ok(())
 }

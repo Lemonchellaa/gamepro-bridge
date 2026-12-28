@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "gamepro-bridge"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "eframe",

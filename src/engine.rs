@@ -1,5 +1,6 @@
 //! Рабочие потоки: геймпад → Xbox 360 и вибрация обратно.
 
+use crate::battery::Battery;
 use crate::config::Config;
 use crate::ds4::{build_output, parse_input, Btn, Link, Output, PadState};
 use crate::light::{clock, Now};
@@ -57,6 +58,7 @@ struct Shared {
     status: Mutex<Status>,
     test: Mutex<Option<(Motor, Instant)>>,
     virt: Mutex<Option<VirtualPad>>,
+    battery: Mutex<Battery>,
     stop: AtomicBool,
 }
 
@@ -254,7 +256,8 @@ impl Shared {
         }
     }
 
-    fn apply(&self, s: PadState, link: Link) {
+    fn apply(&self, mut s: PadState, link: Link) {
+        s.battery = s.battery.map(|b| lock(&self.battery).steady(b, s.charging, Instant::now()));
         let x = lock(&self.cfg).translate(&s);
         if let Some(v) = lock(&self.virt).as_ref() {
             v.update(&x);
