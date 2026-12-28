@@ -333,7 +333,7 @@ impl App {
     fn title_bar(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let bar = Rect::from_min_size(Pos2::ZERO, vec2(SIZE.x, 48.0));
-        if ui.interact(bar, ui.id().with("bar"), Sense::drag()).drag_started() {
+        if ui.interact(bar, ui.id().with("bar"), Sense::DRAG).drag_started() {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
         let title = format!("{} {}", crate::TITLE, update::version());

@@ -33,6 +33,7 @@ pub fn shared() -> Shared {
     if let Some(e) = get("effect") {
         cfg.effect = Effect::ALL.iter().find(|x| format!("{:?}", x.0) == e).expect("нет такого режима").0;
     }
+    cfg.light_speed = num("speed").unwrap_or(40) as u8;
     cfg.touch_mouse = num("mouse") != Some(0);
     cfg.close_to_tray = num("tray") != Some(0);
     if let Some(b) = get("unmap") {
@@ -128,8 +129,14 @@ fn points() -> Vec<(f32, f32)> {
     all.split(';').filter_map(|p| p.split_once(',')).map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap())).collect()
 }
 
-pub fn length() -> f64 {
-    1.5 + points().len() as f64 * 0.35
+/// Секунд между нажатиями.
+fn pace() -> f64 {
+    number("pace").unwrap_or(0.35)
+}
+
+/// Когда снимать: после всех нажатий или в `start`, чтобы записать их сами.
+fn length() -> f64 {
+    number("start").unwrap_or(1.5 + points().len() as f64 * pace())
 }
 
 pub fn clicks(time: f64, raw: &mut eframe::egui::RawInput) {
@@ -137,7 +144,7 @@ pub fn clicks(time: f64, raw: &mut eframe::egui::RawInput) {
     static STEP: AtomicUsize = AtomicUsize::new(0);
     let step = STEP.load(Relaxed); // чётный шаг нажимает, нечётный отпускает
     let list = points();
-    if time < 0.4 + step as f64 * 0.175 || step >= list.len() * 2 {
+    if time < 0.8 + step as f64 * pace() / 2.0 || step >= list.len() * 2 {
         return;
     }
     let (x, y) = list[step / 2];

@@ -6,10 +6,11 @@ $Dir = (New-Item -ItemType Directory -Force $Dir).FullName
 $runs = foreach ($s in $Set) {
   $name, $state = $s -split ':', 2
   $env:GPB_DEMO = "$state out=$Dir\$name.bmp"
-  @{ Name = $name; Process = Start-Process $exe -PassThru }
+  @{ Name = $name; Frames = [regex]::Match($state, 'frames=(\d+)').Groups[1].Value; Process = Start-Process $exe -PassThru }
 }
 Remove-Item Env:GPB_DEMO
 foreach ($r in $runs) {
   if (-not $r.Process.WaitForExit(30000)) { $r.Process.Kill(); "$($r.Name): не дождался снимка"; continue }
+  if ($s = $r.Frames) { "$($r.Name): $s кадров"; continue }
   $b = [Drawing.Image]::FromFile("$Dir\$($r.Name).bmp"); $b.Save("$Dir\$($r.Name).png"); "$($r.Name): $($b.Width)x$($b.Height)"; $b.Dispose()
 }

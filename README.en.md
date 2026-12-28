@@ -1,0 +1,173 @@
+<div align="center">
+
+<a href="README.md">Русский</a> | <a href="README.uk.md">Українська</a> | <b>English</b>
+
+# GamePro Bridge
+
+Use your **GamePro GPS13B** gamepad as an **Xbox 360** controller in any Windows game, with rumble, lighting and a touchpad mouse.
+
+[![version](https://img.shields.io/github/v/release/Lemonchellaa/gamepro-bridge?label=version&color=4D8DFF)](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/Lemonchellaa/gamepro-bridge/total?label=downloads&color=4FB35A)](https://github.com/Lemonchellaa/gamepro-bridge/releases)
+![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-22B8B0)
+![Rust](https://img.shields.io/badge/Rust-2021-E09A2B)
+
+<a href="https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe"><b>Download GameProBridge.exe</b></a>
+
+<img src="docs/images/demo.webp" width="835" alt="The app window changes colors along with the gamepad light">
+
+</div>
+
+The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only understand Xbox controllers. GamePro Bridge creates a virtual Xbox 360 controller, passes buttons and sticks to it, and sends rumble from the game back to the gamepad. It is a lightweight DS4Windows alternative written in Rust: a single 3.6 MB file that uses less than 1% of one CPU core in the tray.
+
+## Features
+
+- **Rumble.** Left and right motors work independently, strength goes from 0 to 150%, and you can test them from the window.
+- **Buttons.** Remap any of them, including the triggers and the touchpad press. Stick dead zone is adjustable.
+- **Lighting.** 12 colors plus a custom hue, brightness, and six modes: steady, breathing, rainbow, battery, rumble and off.
+- **Touchpad as a mouse.** Move the cursor, click, drag, and scroll with two fingers.
+- **Battery.** See the charge in the window. At 30% and below the light starts to pulse.
+- **Connection.** Bluetooth and USB. Games do not notice dropouts of up to 15 seconds because the virtual controller stays connected.
+- **Window.** Material 3 Expressive with light and dark themes. Its colors follow the gamepad light.
+- **Updates.** The app finds new versions by itself, installs them only when you agree, and restores the previous one if the new one fails to start.
+
+## Screenshots
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/main.png" alt="Main window">
+
+**Main window**<br>Buttons, touches and rumble show up on the gamepad drawing.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/light.png" alt="Light theme">
+
+**Light theme**<br>Switch it with the icon at the top of the window.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/panel-light.png" alt="Lighting settings">
+
+**Lighting**<br>Brightness, effect speed, custom hue and low battery pulse.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/panel-touch.png" alt="Touchpad settings">
+
+**Touchpad**<br>Cursor speed, tap to click and the list of gestures.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/remap.png" alt="Choosing an Xbox button">
+
+**Remapping**<br>Pick a button on the drawing, then what it does in the game.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/update.png" alt="List of changes">
+
+**Updates**<br>Read what changed before you install.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/low.png" alt="Low battery">
+
+**Low battery**<br>The indicator turns red and the light pulses.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/wait.png" alt="Waiting for the gamepad">
+
+**Waiting**<br>The gamepad connects as soon as you turn it on.
+
+</td>
+</tr>
+</table>
+
+The app interface is only in Russian for now, so button names below are given as they appear in the window, with a translation.
+
+## Installation
+
+1. Install the [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases) driver. It creates the virtual controller.
+2. Optionally install [HidHide](https://github.com/nefarius/HidHide/releases) and hide the real gamepad in it so that games do not see two controllers. The app adds itself to the allowed list.
+3. Download [GameProBridge.exe](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe) to a permanent folder such as `C:\Games\GameProBridge`. Settings (`config.json`) and the log (`bridge.log`) are stored next to it.
+4. Pair the gamepad over Bluetooth: hold **Share + Home** until it starts blinking, then choose “Wireless Controller” in Windows settings.
+5. Run the app. Once the window says “Xbox 360”, you are ready to play.
+
+> [!TIP]
+> The file is not code-signed, so Windows may show a warning. Click “More info”, then “Run anyway”.
+
+> [!WARNING]
+> Do not run it together with DS4Windows, or games will see two controllers.
+
+## Touchpad gestures
+
+| Gesture | Action |
+| --- | --- |
+| One finger | moves the cursor |
+| Two fingers | scroll |
+| Tap or press | left mouse button |
+| Tap or press with two fingers | right mouse button |
+| Press and move | drag |
+
+## FAQ
+
+<details>
+<summary><b>How do I turn off the lights around the sticks?</b></summary>
+
+The gamepad controls them itself and the app cannot reach them. Hold **Options** and use the D-pad: down dims them until they go off, up makes them brighter, left or right changes the effect. This comes from the [manufacturer’s manual](https://gamepro.ua/wp-content/uploads/2025/03/instrukcziya-z-ekspluatacziyi-gps13b_t_w-ua.doc) (in Ukrainian).
+
+</details>
+
+<details>
+<summary><b>Why does the charge change by 10% at once?</b></summary>
+
+The gamepad does not report it any more precisely. Its reading wavers between two steps, and the app smooths that out.
+
+</details>
+
+<details>
+<summary><b>The cursor moves while I play</b></summary>
+
+Open the «Тачпад» (Touchpad) tile and turn off «Мышь» (Mouse).
+
+</details>
+
+<details>
+<summary><b>Will another gamepad work?</b></summary>
+
+The app has only been tested with the GPS13B over Bluetooth. It also detects other gamepads that identify as a DualShock 4, but they have not been tested.
+
+</details>
+
+<details>
+<summary><b>The game does not see the gamepad</b></summary>
+
+Make sure usbip-win2 is installed and the window says “Xbox 360”. The reason for an error is shown in the window and written to `bridge.log`.
+
+</details>
+
+## For developers
+
+You only need Rust to build it.
+
+```powershell
+cargo build --release
+```
+
+Diagnostics, window screenshots and the release process are described in [docs/development.md](docs/development.md) (in Russian). The Roboto Flex font is distributed under the [OFL](assets/fonts/OFL.txt).
