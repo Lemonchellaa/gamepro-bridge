@@ -30,6 +30,26 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 - **Window.** Material 3 Expressive with light and dark themes. Its colors follow the gamepad light.
 - **Updates.** The app finds new versions by itself, installs them only when you agree, and restores the previous one if the new one fails to start.
 
+## Comparison with DS4Windows
+
+| | GamePro Bridge 0.4.2 | DS4Windows Nexus v1 + VIIPER |
+| --- | --- | --- |
+| Memory in the tray | **2.5 MB** | 75 MB |
+| Memory with the window open | **45–53 MB** | 73 MB |
+| CPU in the tray, one core | **0.2–1%** | 28% |
+| CPU with the window open, one core | **0.4–1.8%** | 16–31% |
+
+<details>
+<summary><b>How this was measured</b></summary>
+
+- One Windows 11 PC and one GPS13B over Bluetooth, with the apps run one at a time. Measuring script: [tools/ram.ps1](tools/ram.ps1).
+- Memory is shown as Task Manager reports it. The DS4Windows figure adds up two processes: the app itself and VIIPER, which creates the virtual controller.
+- GamePro Bridge was measured in the tray right after starting there, DS4Windows after minimizing its window. Once you open and close the GamePro Bridge window, about 68 MB stays committed, compared with 168 MB for DS4Windows in the tray.
+- Each measurement lasted only 8 seconds, and results will differ on other PCs.
+- DS4Windows does more: gyro, macros, profiles and multiple gamepads.
+
+</details>
+
 ## Screenshots
 
 <table>
