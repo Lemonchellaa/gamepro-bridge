@@ -124,6 +124,7 @@ pub enum Icon {
     Tray,
     Mouse,
     Tap,
+    Globe,
 }
 
 /// Значок на сетке 24×24.
@@ -199,6 +200,16 @@ pub fn icon(p: &Painter, at: Pos2, size: f32, width: f32, color: Color32, which:
             line(&arc(12.0, 12.0, 3.0, 0.0, 360.0));
             line(&arc(12.0, 12.0, 8.5, -60.0, 60.0));
             line(&arc(12.0, 12.0, 8.5, 120.0, 240.0));
+        }
+        Icon::Globe => {
+            line(&arc(12.0, 12.0, 8.5, 0.0, 360.0));
+            line(&[(3.5, 12.0), (20.5, 12.0)]);
+            line(
+                &arc(12.0, 12.0, 8.5, 0.0, 360.0)
+                    .iter()
+                    .map(|&(x, y)| (12.0 + (x - 12.0) * 0.45, y))
+                    .collect::<Vec<_>>(),
+            );
         }
         Icon::Tray => {
             line(&[(12.0, 3.0), (12.0, 13.0)]);

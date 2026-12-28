@@ -1,6 +1,7 @@
 //! Настройки и превращение состояния DS4 в состояние Xbox 360.
 
 use crate::ds4::{Btn, PadState};
+use crate::lang::{self, tr, Lang};
 use crate::light::Effect;
 use crate::touch::Rules;
 use crate::xpad::{btn, XState};
@@ -52,11 +53,11 @@ impl Target {
             Target::Back => "Back",
             Target::Start => "Start",
             Target::Guide => "Guide",
-            Target::Up => "Вверх",
-            Target::Down => "Вниз",
-            Target::Left => "Влево",
-            Target::Right => "Вправо",
-            Target::None => "Не назначена",
+            Target::Up => tr("Вверх"),
+            Target::Down => tr("Вниз"),
+            Target::Left => tr("Влево"),
+            Target::Right => tr("Вправо"),
+            Target::None => tr("Не назначена"),
         }
     }
 
@@ -131,6 +132,8 @@ pub struct Config {
     pub close_to_tray: bool,
     /// Тёмная тема; `None` — как в Windows.
     pub dark: Option<bool>,
+    /// Язык окна; `None` — как в Windows.
+    pub lang: Option<Lang>,
 }
 
 impl Default for Config {
@@ -149,11 +152,17 @@ impl Default for Config {
             touch_tap: true,
             close_to_tray: true,
             dark: None,
+            lang: None,
         }
     }
 }
 
 impl Config {
+    /// Включает выбранный язык или язык Windows.
+    pub fn apply_lang(&self) {
+        lang::set(self.lang.unwrap_or_else(Lang::system));
+    }
+
     pub fn path() -> PathBuf {
         std::env::current_exe().unwrap_or_default().with_file_name("config.json")
     }

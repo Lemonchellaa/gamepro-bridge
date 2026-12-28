@@ -1,6 +1,7 @@
 //! Значок в трее со своим потоком и очередью сообщений.
 
 use crate::{icon, window, Shared, TITLE};
+use gamepro_bridge::lang::{self, tr, trf};
 use gamepro_bridge::log::log;
 use gamepro_bridge::run::lock;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -48,9 +49,9 @@ fn run(shared: &Shared) {
         PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
     }
-    let open = MenuItem::new("Открыть", true, None);
-    let update = MenuItem::new("Проверить обновления", true, None);
-    let exit = MenuItem::new("Выход", true, None);
+    let open = MenuItem::new(tr("Открыть"), true, None);
+    let update = MenuItem::new(tr("Проверить обновления"), true, None);
+    let exit = MenuItem::new(tr("Выход"), true, None);
     let menu = Menu::new();
     for item in [&open, &update, &exit] {
         let _ = menu.append(item);
@@ -76,7 +77,7 @@ fn run(shared: &Shared) {
     if let Err(e) = &tray {
         log(&format!("значок в трее пока не создан: {e}"));
     }
-    let mut shown: Option<String> = None;
+    let mut shown = (None::<String>, lang::get());
     unsafe {
         SetTimer(std::ptr::null_mut(), 0, 2000, None);
         let mut m: MSG = std::mem::zeroed();
@@ -85,17 +86,19 @@ fn run(shared: &Shared) {
                 // При входе в Windows панель задач бывает ещё не готова.
                 if tray.is_err() {
                     tray = build(&menu);
-                    shown = None;
+                    shown.0 = None;
                 }
-                let new = shared.updater.available().map(|r| r.version);
+                let new = (shared.updater.available().map(|r| r.version), lang::get());
                 if let (Ok(t), true) = (&tray, new != shown) {
-                    let _ = t.set_icon(Some(image(new.is_some())));
-                    let (tip, item) = match &new {
-                        Some(v) => (format!("{TITLE}: доступна версия {v}"), format!("Обновить до версии {v}…")),
-                        None => (TITLE.to_string(), "Проверить обновления".to_string()),
+                    let _ = t.set_icon(Some(image(new.0.is_some())));
+                    let (tip, item) = match &new.0 {
+                        Some(v) => (trf("{}: доступна версия {}", &[&TITLE, v]), trf("Обновить до версии {}…", &[v])),
+                        None => (TITLE.to_string(), tr("Проверить обновления").to_string()),
                     };
                     let _ = t.set_tooltip(Some(tip));
                     update.set_text(item);
+                    open.set_text(tr("Открыть"));
+                    exit.set_text(tr("Выход"));
                     shown = new;
                 }
                 continue;

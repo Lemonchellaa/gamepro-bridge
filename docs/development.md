@@ -9,6 +9,10 @@
 5. `touch.rs` превращает касания в действия мыши, `light.rs` считает режимы подсветки, `battery.rs` сглаживает заряд.
 6. `ui.rs`, `widgets.rs`, `shapes.rs` и `theme.rs` рисуют окно.
 
+## Переводы
+
+Все надписи лежат в таблице `src/lang.rs`, ключ — русский текст: `tr("Вибрация")`. Тест проверяет, что у каждой надписи окна есть перевод. Журнал `bridge.log` ведётся на русском.
+
 ## Сборка и тесты
 
 ```powershell
@@ -59,8 +63,8 @@ GitHub до минуты отдаёт прежний список релизов
 
 ## Выпуск версии
 
-Поднимите `version` в `Cargo.toml`, опишите изменения в `docs/releases`, сделайте коммит и запустите
+Поднимите `version` в `Cargo.toml` и опишите изменения в `docs/releases`. Описание делится на части «# Русский», «# Українська» и «# English», программа покажет нужную. Сделайте коммит и запустите
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.4.2.md
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.5.0.md
 ```

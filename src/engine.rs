@@ -3,6 +3,7 @@
 use crate::battery::Battery;
 use crate::config::Config;
 use crate::ds4::{build_output, parse_input, Btn, Link, Output, PadState};
+use crate::lang::trf;
 use crate::light::{clock, Now};
 use crate::log::log;
 use crate::run::{boost_thread, lock, Signal};
@@ -155,11 +156,11 @@ impl Shared {
                     }
                     allowed = Some(Instant::now());
                     match hidhide::allow_self() {
-                        Ok(()) => hid::find().map_err(|e| format!("Геймпад занят другой программой: {e}")),
-                        Err(e) => Err(format!("HidHide не пускает к геймпаду: {e:#}")),
+                        Ok(()) => hid::find().map_err(|e| trf("Геймпад занят другой программой: {}", &[&e])),
+                        Err(e) => Err(trf("HidHide не пускает к геймпаду: {}", &[&format!("{e:#}")])),
                     }
                 }
-                r => r.map_err(|e| format!("Не удалось открыть геймпад: {e}")),
+                r => r.map_err(|e| trf("Не удалось открыть геймпад: {}", &[&e])),
             };
             match found {
                 Ok(Some(pad)) => {

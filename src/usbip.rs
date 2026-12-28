@@ -1,5 +1,6 @@
 //! Виртуальный Xbox 360: USB/IP-сервер на 127.0.0.1, к которому подключается драйвер USBip-win2.
 
+use crate::lang::tr;
 use crate::run::{boost_thread, lock, run, Signal};
 use crate::xpad;
 use anyhow::{bail, Context, Result};
@@ -74,7 +75,7 @@ impl VirtualPad {
         let exe = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
             .join(r"USBip\usbip.exe");
         if !exe.exists() {
-            bail!("не установлен драйвер USBip (usbip-win2)");
+            bail!(tr("не установлен драйвер USBip (usbip-win2)"));
         }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port().to_string();
@@ -96,11 +97,11 @@ impl VirtualPad {
             }
         });
         run(&exe, &["-t", &port, "attach", "-r", "127.0.0.1", "-b", BUS_ID, "--once"], Duration::from_secs(10))
-            .context("USBip не подключил виртуальный геймпад")?;
+            .context(tr("USBip не подключил виртуальный геймпад"))?;
         let start = Instant::now();
         while !pad.connected() {
             if start.elapsed() > Duration::from_secs(5) {
-                bail!("драйвер USBip не подключился к программе");
+                bail!(tr("драйвер USBip не подключился к программе"));
             }
             std::thread::sleep(Duration::from_millis(20));
         }

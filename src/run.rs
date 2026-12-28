@@ -1,5 +1,6 @@
 //! Запуск вспомогательных программ без окна консоли и с ограничением по времени.
 
+use crate::lang::trf;
 use anyhow::{bail, Context, Result};
 use std::io::Read;
 use std::os::windows::process::CommandExt;
@@ -21,7 +22,7 @@ pub fn run(exe: &Path, args: &[&str], timeout: Duration) -> Result<String> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .with_context(|| format!("не удалось запустить {name}"))?;
+        .with_context(|| trf("не удалось запустить {}", &[&name]))?;
     // Читаем параллельно: иначе большой ответ заполнит канал и программа зависнет.
     let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let start = Instant::now();
@@ -32,7 +33,7 @@ pub fn run(exe: &Path, args: &[&str], timeout: Duration) -> Result<String> {
         if start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("{name} не ответил за {} с", timeout.as_secs());
+            bail!(trf("{} не ответил за {} с", &[&name, &timeout.as_secs()]));
         }
         std::thread::sleep(Duration::from_millis(20));
     };

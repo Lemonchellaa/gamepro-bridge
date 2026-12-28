@@ -4,6 +4,7 @@ pub mod ds4;
 pub mod engine;
 pub mod hid;
 pub mod hidhide;
+pub mod lang;
 pub mod light;
 pub mod log;
 pub mod run;

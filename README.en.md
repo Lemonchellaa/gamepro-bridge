@@ -13,7 +13,7 @@ Use your **GamePro GPS13B** gamepad as an **Xbox 360** controller in any Windows
 
 <a href="https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe"><b>Download GameProBridge.exe</b></a>
 
-<img src="docs/images/demo.webp" width="835" alt="The app window changes colors along with the gamepad light">
+<img src="docs/images/en/demo.webp" width="835" alt="The app window changes colors along with the gamepad light">
 
 </div>
 
@@ -28,6 +28,7 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 - **Battery.** See the charge in the window. At 30% and below the light starts to pulse.
 - **Connection.** Bluetooth and USB. Games do not notice dropouts of up to 15 seconds because the virtual controller stays connected.
 - **Window.** Material 3 Expressive with light and dark themes. Its colors follow the gamepad light.
+- **Languages.** English, Ukrainian and Russian, switched with the globe icon.
 - **Updates.** The app finds new versions by itself, installs them only when you agree, and restores the previous one if the new one fails to start.
 
 ## Comparison with DS4Windows
@@ -56,14 +57,14 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 <tr>
 <td width="50%" valign="top">
 
-<img src="docs/images/main.png" alt="Main window">
+<img src="docs/images/en/main.png" alt="Main window">
 
 **Main window**<br>Buttons, touches and rumble show up on the gamepad drawing.
 
 </td>
 <td width="50%" valign="top">
 
-<img src="docs/images/light.png" alt="Light theme">
+<img src="docs/images/en/light.png" alt="Light theme">
 
 **Light theme**<br>Switch it with the icon at the top of the window.
 
@@ -72,14 +73,14 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 <tr>
 <td width="50%" valign="top">
 
-<img src="docs/images/panel-light.png" alt="Lighting settings">
+<img src="docs/images/en/panel-light.png" alt="Lighting settings">
 
 **Lighting**<br>Brightness, effect speed, custom hue and low battery pulse.
 
 </td>
 <td width="50%" valign="top">
 
-<img src="docs/images/panel-touch.png" alt="Touchpad settings">
+<img src="docs/images/en/panel-touch.png" alt="Touchpad settings">
 
 **Touchpad**<br>Cursor speed, tap to click and the list of gestures.
 
@@ -88,14 +89,14 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 <tr>
 <td width="50%" valign="top">
 
-<img src="docs/images/remap.png" alt="Choosing an Xbox button">
+<img src="docs/images/en/remap.png" alt="Choosing an Xbox button">
 
 **Remapping**<br>Pick a button on the drawing, then what it does in the game.
 
 </td>
 <td width="50%" valign="top">
 
-<img src="docs/images/update.png" alt="List of changes">
+<img src="docs/images/en/update.png" alt="List of changes">
 
 **Updates**<br>Read what changed before you install.
 
@@ -104,22 +105,20 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 <tr>
 <td width="50%" valign="top">
 
-<img src="docs/images/low.png" alt="Low battery">
+<img src="docs/images/en/low.png" alt="Low battery">
 
 **Low battery**<br>The indicator turns red and the light pulses.
 
 </td>
 <td width="50%" valign="top">
 
-<img src="docs/images/wait.png" alt="Waiting for the gamepad">
+<img src="docs/images/en/wait.png" alt="Waiting for the gamepad">
 
 **Waiting**<br>The gamepad connects as soon as you turn it on.
 
 </td>
 </tr>
 </table>
-
-The app interface is only in Russian for now, so button names below are given as they appear in the window, with a translation.
 
 ## Installation
 
@@ -164,7 +163,7 @@ The gamepad does not report it any more precisely. Its reading wavers between tw
 <details>
 <summary><b>The cursor moves while I play</b></summary>
 
-Open the «Тачпад» (Touchpad) tile and turn off «Мышь» (Mouse).
+Open the “Touchpad” tile and turn off “Mouse”.
 
 </details>
 

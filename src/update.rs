@@ -6,6 +6,7 @@
 //! Замену выполняет сам скачанный файл с ключом `--install`: ждёт выхода старой версии, ставит себя
 //! на её место и запускает. Если новая версия сразу падает, возвращает прежнюю.
 
+use crate::lang::{tr, trf, Lang};
 use crate::log::log;
 use crate::run::{lock, run};
 use anyhow::{bail, Context, Result};
@@ -82,11 +83,11 @@ fn parse_release(json: &str) -> Result<Release> {
         body: Option<String>,
         assets: Vec<Asset>,
     }
-    let r: Gh = serde_json::from_str(json).context("непонятный ответ GitHub")?;
-    let a = r.assets.into_iter().find(|a| a.name == ASSET).context("в релизе нет программы")?;
+    let r: Gh = serde_json::from_str(json).context(tr("непонятный ответ GitHub"))?;
+    let a = r.assets.into_iter().find(|a| a.name == ASSET).context(tr("в релизе нет программы"))?;
     // Без контрольной суммы не ставим: проверить скачанное было бы нечем.
     let sha256 =
-        a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).context("у релиза нет контрольной суммы")?;
+        a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).context(tr("у релиза нет контрольной суммы"))?;
     Ok(Release {
         version: r.tag_name.trim_start_matches('v').to_string(),
         notes: r.body.unwrap_or_default().replace("\r\n", "\n"),
@@ -123,7 +124,7 @@ fn either(via_curl: impl Fn() -> Result<String>, via_gh: impl Fn(&Path) -> Resul
             None => "GitHub CLI не установлен".into(),
         };
         log(&format!("обновления: {first:#}; {second}"));
-        bail!("GitHub недоступен или нет доступа к релизам")
+        bail!(tr("GitHub недоступен или нет доступа к релизам"))
     })
 }
 
@@ -138,13 +139,13 @@ fn latest() -> Result<Release> {
 fn verify(file: &Path, r: &Release) -> Result<()> {
     let data = std::fs::read(file)?;
     if data.len() as u64 != r.size {
-        bail!("файл скачался не полностью");
+        bail!(tr("файл скачался не полностью"));
     }
     if !data.starts_with(b"MZ") {
-        bail!("скачанный файл не программа");
+        bail!(tr("скачанный файл не программа"));
     }
     if format!("{:x}", Sha256::digest(&data)) != r.sha256 {
-        bail!("контрольная сумма не совпала");
+        bail!(tr("контрольная сумма не совпала"));
     }
     Ok(())
 }
@@ -263,10 +264,10 @@ impl Updater {
                 if in_tray {
                     cmd.arg("--tray");
                 }
-                let mut child = cmd.spawn().context("новая версия не запускается")?;
+                let mut child = cmd.spawn().context(tr("новая версия не запускается"))?;
                 std::thread::sleep(Duration::from_millis(700));
                 if child.try_wait()?.is_some() {
-                    bail!("новая версия не запускается");
+                    bail!(tr("новая версия не запускается"));
                 }
                 Ok(())
             };
@@ -278,7 +279,8 @@ impl Updater {
                 }
                 Err(e) => {
                     log(&format!("обновления: не установлено: {e:#}"));
-                    *lock(&me.phase) = Phase::Failed(format!("Обновление не установилось: {e:#}"), Some(r));
+                    *lock(&me.phase) =
+                        Phase::Failed(trf("Обновление не установилось: {}", &[&format!("{e:#}")]), Some(r));
                 }
             }
         });
@@ -372,6 +374,22 @@ pub fn install_main(args: &[String]) {
     }
 }
 
+/// Описание версии на нужном языке: части начинаются заголовками «# Русский», «# Українська», «# English».
+/// Если такой части нет, берётся первая; описание без частей возвращается целиком.
+pub fn notes_in(md: &str, lang: Lang) -> String {
+    let mut parts: Vec<(Lang, String)> = Vec::new();
+    for line in md.lines() {
+        let head = line.strip_prefix('#').map(|l| l.trim_start_matches('#').trim());
+        match (Lang::ALL.iter().find(|x| head == Some(x.1)), parts.last_mut()) {
+            (Some(x), _) => parts.push((x.0, String::new())),
+            (None, Some(p)) => p.1 += &format!("{line}\n"),
+            _ => {}
+        }
+    }
+    let part = parts.iter().find(|p| p.0 == lang).or(parts.first());
+    part.map_or(md, |p| &p.1).to_string()
+}
+
 /// Текст релиза без разметки Markdown.
 pub fn plain_notes(md: &str) -> String {
     md.lines()
@@ -417,6 +435,14 @@ mod tests {
         assert_eq!(plain_notes(&r.notes), "Новое\n• Раз");
         assert!(parse_release(&json("null")).is_err());
         assert!(parse_release("{}").is_err());
+    }
+
+    #[test]
+    fn notes_follow_language() {
+        let md = "# Русский\n- раз\n# English\n## New\n- one\n";
+        assert_eq!(notes_in(md, Lang::En), "## New\n- one\n");
+        assert_eq!(notes_in(md, Lang::Uk), "- раз\n");
+        assert_eq!(notes_in("## Новое\n- раз", Lang::En), "## Новое\n- раз");
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod widgets;
 mod window;
 
 use eframe::egui;
+use gamepro_bridge::lang::{tr, trf};
 use gamepro_bridge::log::{log, log_panics};
 use gamepro_bridge::run::lock;
 use gamepro_bridge::update::{self, Updater};
@@ -52,10 +53,9 @@ fn app() {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     log(&format!("запуск, версия {}", update::version()));
 
-    let shared = Shared {
-        engine: Arc::new(Mutex::new(Engine::start(Config::load(&Config::path())))),
-        updater: Updater::start(),
-    };
+    let cfg = Config::load(&Config::path());
+    cfg.apply_lang();
+    let shared = Shared { engine: Arc::new(Mutex::new(Engine::start(cfg))), updater: Updater::start() };
     tray::spawn(shared.clone());
 
     let (tx, open) = mpsc::channel();
@@ -70,9 +70,9 @@ fn app() {
         }
     });
     let mut note = if has(update::UPDATED_ARG) {
-        Some(format!("Программа обновлена до версии {}", update::version()))
+        Some(trf("Программа обновлена до версии {}", &[&update::version()]))
     } else if has(update::FAILED_ARG) {
-        Some("Обновление не установилось, работает прежняя версия. Подробности в bridge.log".into())
+        Some(tr("Обновление не установилось, работает прежняя версия. Подробности в bridge.log").into())
     } else {
         None
     };

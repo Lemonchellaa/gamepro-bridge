@@ -1,0 +1,291 @@
+//! Языки окна. Ключ перевода — русская надпись, поэтому в коде виден обычный текст.
+
+use serde::{Deserialize, Serialize};
+use std::fmt::Display;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lang {
+    Ru,
+    Uk,
+    En,
+}
+
+impl Lang {
+    /// Язык и его название, как его пишут носители.
+    pub const ALL: [(Lang, &'static str); 3] = [(Lang::Ru, "Русский"), (Lang::Uk, "Українська"), (Lang::En, "English")];
+
+    /// Язык Windows; для остальных языков — английский.
+    pub fn system() -> Self {
+        Self::from_id(unsafe { GetUserDefaultUILanguage() })
+    }
+
+    fn from_id(id: u16) -> Self {
+        match id & 0x3FF {
+            0x22 => Lang::Uk,
+            0x19 => Lang::Ru,
+            _ => Lang::En,
+        }
+    }
+}
+
+static NOW: AtomicU8 = AtomicU8::new(0);
+
+pub fn set(l: Lang) {
+    NOW.store(l as u8, Relaxed);
+}
+
+pub fn get() -> Lang {
+    Lang::ALL[NOW.load(Relaxed) as usize].0
+}
+
+fn find(ru: &str, l: Lang) -> Option<&'static str> {
+    let row = TEXT.iter().find(|r| r[0] == ru)?;
+    Some(row[l as usize])
+}
+
+/// Надпись на выбранном языке. Чего нет в таблице, остаётся как есть.
+pub fn tr(ru: &'static str) -> &'static str {
+    match get() {
+        Lang::Ru => ru,
+        l => find(ru, l).unwrap_or(ru),
+    }
+}
+
+/// То же с подстановкой значений вместо `{}` по порядку.
+pub fn trf(ru: &'static str, values: &[&dyn Display]) -> String {
+    let mut parts = tr(ru).split("{}");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    let mut values = values.iter();
+    for p in parts {
+        if let Some(v) = values.next() {
+            out += &v.to_string();
+        }
+        out += p;
+    }
+    out
+}
+
+/// Русский, украинский, английский.
+#[rustfmt::skip]
+const TEXT: &[[&str; 3]] = &[
+    // Цвета
+    ["Красный", "Червоний", "Red"],
+    ["Оранжевый", "Помаранчевий", "Orange"],
+    ["Янтарный", "Бурштиновий", "Amber"],
+    ["Жёлтый", "Жовтий", "Yellow"],
+    ["Салатовый", "Салатовий", "Lime"],
+    ["Зелёный", "Зелений", "Green"],
+    ["Бирюзовый", "Бірюзовий", "Teal"],
+    ["Голубой", "Блакитний", "Sky blue"],
+    ["Синий", "Синій", "Blue"],
+    ["Фиолетовый", "Фіолетовий", "Purple"],
+    ["Розовый", "Рожевий", "Pink"],
+    ["Белый", "Білий", "White"],
+    ["Свой цвет", "Власний колір", "Custom color"],
+    // Кнопки геймпада
+    ["Крестовина вверх", "Хрестовина вгору", "D-pad up"],
+    ["Крестовина вниз", "Хрестовина вниз", "D-pad down"],
+    ["Крестовина влево", "Хрестовина вліво", "D-pad left"],
+    ["Крестовина вправо", "Хрестовина вправо", "D-pad right"],
+    ["Треугольник", "Трикутник", "Triangle"],
+    ["Крестик", "Хрестик", "Cross"],
+    ["Квадрат", "Квадрат", "Square"],
+    ["Круг", "Коло", "Circle"],
+    ["Тачпад", "Тачпад", "Touchpad"],
+    ["Левый стик", "Лівий стік", "Left stick"],
+    ["Правый стик", "Правий стік", "Right stick"],
+    // Кнопки Xbox
+    ["Вверх", "Вгору", "Up"],
+    ["Вниз", "Вниз", "Down"],
+    ["Влево", "Вліво", "Left"],
+    ["Вправо", "Вправо", "Right"],
+    ["Не назначена", "Не призначено", "Not assigned"],
+    ["Ничего", "Нічого", "None"],
+    ["{} в игре", "{} у грі", "{} in game"],
+    ["{} в игре: {}", "{} у грі: {}", "{} in game: {}"],
+    ["Вернуть", "Повернути", "Undo"],
+    ["Вернуть как было", "Повернути як було", "Restore default"],
+    // Заголовок и обновления
+    ["Язык", "Мова", "Language"],
+    ["Проверить обновления", "Перевірити оновлення", "Check for updates"],
+    ["Проверяю обновления…", "Перевіряю оновлення…", "Checking for updates…"],
+    ["Последняя версия", "Остання версія", "Up to date"],
+    ["Не удалось проверить", "Не вдалося перевірити", "Could not check"],
+    ["Светлая тема", "Світла тема", "Light theme"],
+    ["Тёмная тема", "Темна тема", "Dark theme"],
+    ["Свернуть", "Згорнути", "Minimize"],
+    ["Закрыть", "Закрити", "Close"],
+    ["Вышла версия {}", "Вийшла версія {}", "Version {} is out"],
+    ["Скачиваю версию {}…", "Завантажую версію {}…", "Downloading version {}…"],
+    ["Перезапускаюсь…", "Перезапускаюся…", "Restarting…"],
+    ["Что нового", "Що нового", "What’s new"],
+    ["Обновить", "Оновити", "Update"],
+    ["Версия {}", "Версія {}", "Version {}"],
+    ["Геймпад отключится на несколько секунд. Лучше обновляться не во время игры.",
+     "Геймпад відключиться на кілька секунд. Краще оновлюватися не під час гри.",
+     "The gamepad will disconnect for a few seconds. It is best not to update while playing."],
+    ["Позже", "Пізніше", "Later"],
+    ["Программа обновлена до версии {}", "Програму оновлено до версії {}", "Updated to version {}"],
+    ["Обновление не установилось, работает прежняя версия. Подробности в bridge.log",
+     "Оновлення не встановилося, працює попередня версія. Подробиці в bridge.log",
+     "The update was not installed, the previous version is running. See bridge.log for details"],
+    // Главное окно
+    ["Настройки не сохранились: {}", "Налаштування не збереглися: {}", "Settings were not saved: {}"],
+    ["Скрыть", "Приховати", "Hide"],
+    ["Подключаю Xbox 360…", "Підключаю Xbox 360…", "Connecting Xbox 360…"],
+    ["Жду геймпад", "Чекаю на геймпад", "Waiting for gamepad"],
+    ["Нажмите PS", "Натисніть PS", "Press PS"],
+    ["чтобы подключить геймпад", "щоб підключити геймпад", "to connect the gamepad"],
+    ["заряжается", "заряджається", "charging"],
+    ["Вибрация", "Вібрація", "Rumble"],
+    ["Левый мотор", "Лівий мотор", "Left motor"],
+    ["Правый мотор", "Правий мотор", "Right motor"],
+    ["Мёртвая зона", "Мертва зона", "Dead zone"],
+    ["Автозапуск", "Автозапуск", "Autostart"],
+    ["С Windows", "З Windows", "With Windows"],
+    ["Автозапуск не изменился: {}", "Автозапуск не змінився: {}", "Autostart was not changed: {}"],
+    ["В трей", "У трей", "To tray"],
+    ["При закрытии", "Після закриття", "On close"],
+    ["Как мышь", "Як миша", "As a mouse"],
+    ["Выключен", "Вимкнено", "Off"],
+    ["Сбросить всё", "Скинути все", "Reset all"],
+    // Подсветка
+    ["Подсветка", "Підсвічування", "Lighting"],
+    ["Настроить", "Налаштувати", "Customize"],
+    ["Постоянно", "Постійно", "Steady"],
+    ["Дыхание", "Дихання", "Breathing"],
+    ["Радуга", "Веселка", "Rainbow"],
+    ["Заряд", "Заряд", "Battery"],
+    ["Выключена", "Вимкнено", "Off"],
+    ["Готово", "Готово", "Done"],
+    ["Яркость", "Яскравість", "Brightness"],
+    ["Скорость эффекта", "Швидкість ефекту", "Effect speed"],
+    ["Свой оттенок", "Власний відтінок", "Custom hue"],
+    ["Пульсация", "Пульсація", "Pulse"],
+    ["От 30% и ниже", "Від 30% і нижче", "At 30% and below"],
+    ["Диоды вокруг стиков настраиваются на геймпаде",
+     "Діоди навколо стіків налаштовуються на геймпаді",
+     "The lights around the sticks are set on the gamepad"],
+    ["Options + вниз", "Options + вниз", "Options + down"],
+    ["Options + вверх", "Options + вгору", "Options + up"],
+    ["Options + влево, вправо", "Options + вліво, вправо", "Options + left, right"],
+    ["тускнеют, в конце гаснут совсем", "тьмяніють, наприкінці гаснуть зовсім", "dimmer, then completely off"],
+    ["светят ярче", "світять яскравіше", "brighter"],
+    ["меняют эффект", "змінюють ефект", "change the effect"],
+    ["Стрелки на крестовине. Нажатия увидит и игра.",
+     "Стрілки на хрестовині. Натискання побачить і гра.",
+     "Use the D-pad. The game sees these presses too."],
+    // Тачпад
+    ["Мышь", "Миша", "Mouse"],
+    ["Тачпад двигает курсор", "Тачпад рухає курсор", "Touchpad moves the cursor"],
+    ["Касание", "Дотик", "Tap"],
+    ["Коснуться, чтобы щёлкнуть", "Торкнутися, щоб клацнути", "Tap to click"],
+    ["Скорость курсора и прокрутки", "Швидкість курсора та прокручування", "Cursor and scroll speed"],
+    ["Жесты", "Жести", "Gestures"],
+    ["Один палец", "Один палець", "One finger"],
+    ["двигает курсор", "рухає курсор", "moves the cursor"],
+    ["Два пальца", "Два пальці", "Two fingers"],
+    ["прокручивают", "прокручують", "scroll"],
+    ["Нажать", "Натиснути", "Press"],
+    ["левая кнопка, можно перетаскивать", "ліва кнопка, можна перетягувати", "left button, hold to drag"],
+    ["занято кнопкой {} в игре", "зайнято кнопкою {} у грі", "used as {} in game"],
+    ["Нажать двумя пальцами", "Натиснути двома пальцями", "Press with two fingers"],
+    ["правая кнопка", "права кнопка", "right button"],
+    ["то же самое", "те саме", "same as above"],
+    ["Коснуться двумя", "Торкнутися двома", "Tap with two fingers"],
+    ["выключено", "вимкнено", "off"],
+    // Трей
+    ["Открыть", "Відкрити", "Open"],
+    ["Выход", "Вихід", "Exit"],
+    ["{}: доступна версия {}", "{}: доступна версія {}", "{}: version {} is available"],
+    ["Обновить до версии {}…", "Оновити до версії {}…", "Update to version {}…"],
+    // Ошибки
+    ["Геймпад занят другой программой: {}", "Геймпад зайнятий іншою програмою: {}", "The gamepad is used by another program: {}"],
+    ["HidHide не пускает к геймпаду: {}", "HidHide не пускає до геймпада: {}", "HidHide blocks access to the gamepad: {}"],
+    ["Не удалось открыть геймпад: {}", "Не вдалося відкрити геймпад: {}", "Could not open the gamepad: {}"],
+    ["HidHide не установлен", "HidHide не встановлено", "HidHide is not installed"],
+    ["не удалось запустить {}", "не вдалося запустити {}", "could not start {}"],
+    ["{} не ответил за {} с", "{} не відповів за {} с", "{} did not respond within {} s"],
+    ["не установлен драйвер USBip (usbip-win2)", "не встановлено драйвер USBip (usbip-win2)", "the USBip driver (usbip-win2) is not installed"],
+    ["USBip не подключил виртуальный геймпад", "USBip не підключив віртуальний геймпад", "USBip did not connect the virtual gamepad"],
+    ["драйвер USBip не подключился к программе", "драйвер USBip не підключився до програми", "the USBip driver did not connect to the app"],
+    ["непонятный ответ GitHub", "незрозуміла відповідь GitHub", "unexpected response from GitHub"],
+    ["в релизе нет программы", "у релізі немає програми", "the release does not contain the app"],
+    ["у релиза нет контрольной суммы", "реліз не має контрольної суми", "the release has no checksum"],
+    ["GitHub недоступен или нет доступа к релизам", "GitHub недоступний або немає доступу до релізів", "GitHub is unavailable or releases cannot be accessed"],
+    ["файл скачался не полностью", "файл завантажився не повністю", "the file was not fully downloaded"],
+    ["скачанный файл не программа", "завантажений файл не є програмою", "the downloaded file is not an app"],
+    ["контрольная сумма не совпала", "контрольна сума не збіглася", "the checksum does not match"],
+    ["новая версия не запускается", "нова версія не запускається", "the new version does not start"],
+    ["Обновление не установилось: {}", "Оновлення не встановилося: {}", "The update was not installed: {}"],
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCES: [&str; 10] = [
+        include_str!("ui.rs"),
+        include_str!("tray.rs"),
+        include_str!("main.rs"),
+        include_str!("config.rs"),
+        include_str!("light.rs"),
+        include_str!("engine.rs"),
+        include_str!("hidhide.rs"),
+        include_str!("run.rs"),
+        include_str!("update.rs"),
+        include_str!("usbip.rs"),
+    ];
+
+    /// Строки в кавычках из кода без комментариев и тестов.
+    fn literals(code: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let code = code.split("#[cfg(test)]").next().unwrap();
+        let lines = code.lines().filter(|l| !l.trim_start().starts_with("//") && !l.contains("log("));
+        lines.flat_map(|l| l.split('"').skip(1).step_by(2).map(move |s| (l, s)))
+    }
+
+    #[test]
+    fn everything_shown_is_translated() {
+        let russian = |s: &str| s.chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё'));
+        let mut seen = 0;
+        for (i, code) in SOURCES.into_iter().enumerate() {
+            for (line, s) in literals(code) {
+                // В окне и трее видна каждая надпись, в остальных файлах только то, что передано в tr.
+                let shown = i < 2 || line.contains("tr(") || line.contains("trf(");
+                if shown && russian(s) && !line.contains(".expect(") {
+                    assert!(find(s, Lang::En).is_some(), "нет перевода: {s}");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 100, "{seen}");
+        for (_, name) in crate::light::Effect::ALL {
+            assert!(find(name, Lang::Uk).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn table_is_consistent() {
+        for (i, row) in TEXT.iter().enumerate() {
+            assert!(row.iter().all(|t| !t.is_empty()));
+            let holes = row.map(|t| t.matches("{}").count());
+            assert!(holes.iter().all(|h| *h == holes[0]), "{row:?}");
+            assert!(TEXT[..i].iter().all(|r| r[0] != row[0]), "дважды: {}", row[0]);
+            // Русские буквы в чужом столбце — забытый перевод.
+            assert!(!row[1].contains(['ы', 'э', 'ё', 'ъ', 'Э', 'Ё']), "{}", row[1]);
+            assert!(row[2].chars().all(|c| !matches!(c, '\u{400}'..='\u{4FF}')), "{}", row[2]);
+        }
+    }
+
+    #[test]
+    fn windows_language_picks_ours() {
+        assert_eq!([0x0422, 0x0419, 0x0409, 0x0407].map(Lang::from_id), [Lang::Uk, Lang::Ru, Lang::En, Lang::En]);
+    }
+
+    #[test]
+    fn values_go_in_order() {
+        assert_eq!(trf("{} не ответил за {} с", &[&"a", &5]), "a не ответил за 5 с");
+    }
+}

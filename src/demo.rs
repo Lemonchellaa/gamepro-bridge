@@ -5,6 +5,7 @@ use crate::Shared;
 use gamepro_bridge::config::{Config, Target};
 use gamepro_bridge::ds4::{Btn, Finger, Link};
 use gamepro_bridge::engine::{Engine, Status};
+use gamepro_bridge::lang::{tr, Lang};
 use gamepro_bridge::light::Effect;
 use gamepro_bridge::update::{Phase, Release, Updater};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -27,6 +28,12 @@ pub fn shared() -> Shared {
         cfg.color = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
     }
     cfg.dark = Some(num("dark") != Some(0));
+    cfg.lang = match get("lang").as_deref() {
+        Some("uk") => Some(Lang::Uk),
+        Some("en") => Some(Lang::En),
+        _ => Some(Lang::Ru),
+    };
+    cfg.apply_lang();
     cfg.vibration = num("vib").unwrap_or(100) as u16;
     cfg.deadzone = num("dead").unwrap_or(5) as u8;
     cfg.low_battery_pulse = num("pulse") != Some(0);
@@ -57,15 +64,13 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.5.0".into();
-    release.notes = include_str!("../docs/releases/0.4.0.md").into();
+    release.version = "0.6.0".into();
+    release.notes = include_str!("../docs/releases/0.5.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),
         Some("latest") => Phase::UpToDate,
-        Some("bad") => {
-            Phase::Failed("контрольная сумма не совпала, попробуйте ещё раз немного позже".into(), Some(release))
-        }
+        Some("bad") => Phase::Failed(tr("контрольная сумма не совпала").into(), Some(release)),
         _ => Phase::Idle,
     };
     Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase) }
