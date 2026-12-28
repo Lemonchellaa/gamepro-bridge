@@ -3,6 +3,7 @@
 use crate::config::Config;
 use crate::ds4::{build_output, parse_input, Link, Output, PadState};
 use crate::log::log;
+use crate::run::{boost_thread, lock};
 use crate::usbip::VirtualPad;
 use crate::{hid, hidhide};
 use std::io;
@@ -17,6 +18,8 @@ const KEEP_VIRTUAL: Duration = Duration::from_secs(15);
 const RUMBLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Нет отчётов дольше этого — отпускаем все кнопки.
 const STALE: Duration = Duration::from_millis(500);
+/// Как часто повторять запуск HidHideCLI и подключение USBip после неудачи.
+const RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motor {
@@ -55,19 +58,19 @@ impl Engine {
     }
 
     pub fn status(&self) -> Status {
-        self.shared.status.lock().unwrap().clone()
+        lock(&self.shared.status).clone()
     }
 
     pub fn config(&self) -> Config {
-        self.shared.cfg.lock().unwrap().clone()
+        lock(&self.shared.cfg).clone()
     }
 
     pub fn set_config(&self, c: &Config) {
-        *self.shared.cfg.lock().unwrap() = c.clone();
+        *lock(&self.shared.cfg) = c.clone();
     }
 
     pub fn test_motor(&self, m: Motor) {
-        *self.shared.test.lock().unwrap() = Some((m, Instant::now() + Duration::from_millis(900)));
+        *lock(&self.shared.test) = Some((m, Instant::now() + Duration::from_millis(900)));
     }
 
     /// Останавливает моторы и отключает виртуальный геймпад.
@@ -92,55 +95,74 @@ impl Shared {
 
     fn work(self: Arc<Self>) {
         let mut lost: Option<Instant> = None;
+        let mut allowed: Option<Instant> = None;
         while !self.stopping() {
             let found = match hid::find() {
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => match hidhide::allow_self() {
-                    Ok(()) => hid::find().map_err(|e| format!("Геймпад занят другой программой: {e}")),
-                    Err(e) => Err(format!("HidHide не пускает к геймпаду: {e:#}")),
-                },
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    // Каждая попытка запускает HidHideCLI, поэтому не чаще раза в RETRY.
+                    if allowed.is_some_and(|t| t.elapsed() < RETRY) {
+                        std::thread::sleep(Duration::from_millis(300));
+                        continue;
+                    }
+                    allowed = Some(Instant::now());
+                    match hidhide::allow_self() {
+                        Ok(()) => hid::find().map_err(|e| format!("Геймпад занят другой программой: {e}")),
+                        Err(e) => Err(format!("HidHide не пускает к геймпаду: {e:#}")),
+                    }
+                }
                 r => r.map_err(|e| format!("Не удалось открыть геймпад: {e}")),
             };
             match found {
                 Ok(Some(pad)) => {
                     lost = None;
-                    self.status.lock().unwrap().error = None;
+                    lock(&self.status).error = None;
                     log(&format!("геймпад подключён: {:?}", pad.link));
                     self.session(Arc::new(pad));
-                    let mut st = self.status.lock().unwrap();
+                    let mut st = lock(&self.status);
                     *st = Status { xbox: st.xbox, ..Default::default() };
                     continue;
                 }
-                Ok(None) => self.status.lock().unwrap().error = None,
-                Err(e) => self.status.lock().unwrap().error = Some(e),
+                Ok(None) => lock(&self.status).error = None,
+                Err(e) => {
+                    if lock(&self.status).error.as_ref() != Some(&e) {
+                        log(&e);
+                    }
+                    lock(&self.status).error = Some(e);
+                }
             }
-            if lost.get_or_insert_with(Instant::now).elapsed() > KEEP_VIRTUAL {
-                *self.virt.lock().unwrap() = None;
-                self.status.lock().unwrap().xbox = false;
+            let away = lost.get_or_insert_with(Instant::now).elapsed();
+            if away > KEEP_VIRTUAL {
+                *lock(&self.virt) = None;
+                lock(&self.status).xbox = false;
             }
-            std::thread::sleep(Duration::from_millis(300));
+            // Геймпада давно нет: ищем реже, чтобы не тратить процессор.
+            std::thread::sleep(Duration::from_millis(if away > KEEP_VIRTUAL { 1000 } else { 300 }));
         }
-        *self.virt.lock().unwrap() = None;
+        *lock(&self.virt) = None;
     }
 
-    /// Создаёт виртуальный геймпад, если его нет или драйвер отключился.
-    fn ensure_virtual(&self) {
-        let alive = self.virt.lock().unwrap().as_ref().is_some_and(VirtualPad::connected);
-        if !alive {
-            *self.virt.lock().unwrap() = None;
+    /// Создаёт виртуальный геймпад, если его нет или драйвер отключился. `false` — не вышло.
+    fn ensure_virtual(&self) -> bool {
+        if !lock(&self.virt).as_ref().is_some_and(VirtualPad::connected) {
+            *lock(&self.virt) = None;
+            lock(&self.status).xbox = false;
             let r = VirtualPad::plug();
-            log(&format!(
-                "виртуальный Xbox 360: {}",
-                r.as_ref().map_or_else(|e| format!("{e:#}"), |_| "подключён".into())
-            ));
-            let mut st = self.status.lock().unwrap();
-            st.error = r.as_ref().err().map(|e| format!("{e:#}"));
+            let error = r.as_ref().err().map(|e| format!("{e:#}"));
+            let mut st = lock(&self.status);
+            if error.is_none() || st.error != error {
+                log(&format!("виртуальный Xbox 360: {}", error.as_deref().unwrap_or("подключён")));
+            }
+            st.error = error;
             drop(st);
-            *self.virt.lock().unwrap() = r.ok();
+            *lock(&self.virt) = r.ok();
         }
-        self.status.lock().unwrap().xbox = self.virt.lock().unwrap().is_some();
+        let ok = lock(&self.virt).is_some();
+        lock(&self.status).xbox = ok;
+        ok
     }
 
     fn session(self: &Arc<Self>, pad: Arc<hid::Pad>) {
+        boost_thread();
         pad.enable_full_reports();
         let done = Arc::new(AtomicBool::new(false));
         let threads = [
@@ -153,11 +175,10 @@ impl Shared {
                 let (me, done) = (self.clone(), done.clone());
                 std::thread::spawn(move || {
                     while !done.load(Ordering::Relaxed) {
-                        me.ensure_virtual();
-                        for _ in 0..20 {
-                            if !done.load(Ordering::Relaxed) {
-                                std::thread::sleep(Duration::from_millis(100));
-                            }
+                        let pause = if me.ensure_virtual() { Duration::from_secs(2) } else { RETRY };
+                        let until = Instant::now() + pause;
+                        while !done.load(Ordering::Relaxed) && Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(100));
                         }
                     }
                 })
@@ -165,6 +186,7 @@ impl Shared {
         ];
         let mut buf = vec![0u8; pad.input_len.max(78)];
         let mut fresh = Instant::now();
+        let mut asked = Instant::now();
         while !self.stopping() {
             match pad.read(&mut buf, Duration::from_millis(100)) {
                 Ok(0) => {
@@ -173,6 +195,11 @@ impl Shared {
                     }
                 }
                 Ok(n) => {
+                    // Геймпад остался в кратком режиме без заряда: просим полный ещё раз.
+                    if pad.link == Link::Bluetooth && buf[0] == 0x01 && asked.elapsed() > Duration::from_secs(1) {
+                        asked = Instant::now();
+                        pad.enable_full_reports();
+                    }
                     if let Some(s) = parse_input(pad.link, &buf[..n]) {
                         if fresh.elapsed() > STALE {
                             log(&format!("пауза связи {} мс", fresh.elapsed().as_millis()));
@@ -195,11 +222,11 @@ impl Shared {
     }
 
     fn apply(&self, s: PadState, link: Link) {
-        let x = self.cfg.lock().unwrap().translate(&s);
-        if let Some(v) = self.virt.lock().unwrap().as_ref() {
+        let x = lock(&self.cfg).translate(&s);
+        if let Some(v) = lock(&self.virt).as_ref() {
             v.update(&x);
         }
-        let mut st = self.status.lock().unwrap();
+        let mut st = lock(&self.status);
         st.link = Some(link);
         // Короткий отчёт и пауза связи не содержат заряда: оставляем прежний.
         let (battery, charging) = (st.state.battery, st.state.charging);
@@ -210,16 +237,16 @@ impl Shared {
     }
 
     fn wanted_output(&self, t: f32) -> Output {
-        let r = self.virt.lock().unwrap().as_ref().map(VirtualPad::rumble).unwrap_or_default();
+        let r = lock(&self.virt).as_ref().map(VirtualPad::rumble).unwrap_or_default();
         let live = r.at.is_some_and(|t| t.elapsed() < RUMBLE_TIMEOUT);
         let (mut big, mut small) = if live { (r.big, r.small) } else { (0, 0) };
-        match *self.test.lock().unwrap() {
+        match *lock(&self.test) {
             Some((Motor::Left, t)) if Instant::now() < t => (big, small) = (255, 0),
             Some((Motor::Right, t)) if Instant::now() < t => (big, small) = (0, 255),
             _ => {}
         }
-        let pad = self.status.lock().unwrap().state;
-        let c = self.cfg.lock().unwrap();
+        let pad = lock(&self.status).state;
+        let c = lock(&self.cfg);
         let glow = c.pulse(pad.battery, pad.charging, t);
         let rgb = c.led().map(|v| (v as f32 * glow).round() as u8);
         Output { big: c.motor(big), small: c.motor(small), rgb }
@@ -240,14 +267,14 @@ impl Shared {
             if due {
                 if pad.write(&build_output(pad.link, o)).is_ok() {
                     sent = Some((o, Instant::now()));
-                    self.status.lock().unwrap().motors = (o.big, o.small);
+                    lock(&self.status).motors = (o.big, o.small);
                 } else {
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
             std::thread::sleep(Duration::from_millis(8));
         }
-        let rgb = self.cfg.lock().unwrap().led();
+        let rgb = lock(&self.cfg).led();
         let _ = pad.write(&build_output(pad.link, Output { rgb, ..Default::default() }));
     }
 }

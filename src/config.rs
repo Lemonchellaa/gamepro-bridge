@@ -117,7 +117,7 @@ pub struct Config {
     /// Мёртвая зона стиков, 0–30 %.
     pub deadzone: u8,
     pub color: [u8; 3],
-    /// Пульсация подсветки при заряде до 30 %.
+    /// Пульсация подсветки при заряде 30 % и ниже.
     pub low_battery_pulse: bool,
     pub close_to_tray: bool,
 }

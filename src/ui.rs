@@ -1,10 +1,12 @@
 //! Окно программы.
 
-use crate::{window, SharedEngine};
+use crate::{tray, window, Shared};
 use eframe::egui::{self, *};
 use gamepro_bridge::config::{default_target, Config, Target};
 use gamepro_bridge::ds4::{Btn, Link};
 use gamepro_bridge::engine::{Motor, Status};
+use gamepro_bridge::run::lock;
+use gamepro_bridge::update::{self, Phase, Release};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -58,7 +60,9 @@ const KEYS: [(Btn, &str, Shape_); 18] = [
 ];
 
 pub struct App {
-    engine: SharedEngine,
+    shared: Shared,
+    /// Открыто окошко «Что нового».
+    show_notes: bool,
     cfg: Config,
     unsaved: bool,
     autostart: bool,
@@ -69,16 +73,17 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext, engine: SharedEngine) -> Self {
+    pub fn new(cc: &eframe::CreationContext, shared: Shared, note: Option<String>) -> Self {
         setup_style(&cc.egui_ctx);
-        let cfg = engine.lock().unwrap().config();
+        let cfg = lock(&shared.engine).config();
         Self {
-            engine,
+            shared,
+            show_notes: false,
             cfg,
             unsaved: false,
             autostart: window::autostart(),
             selected: Btn::Cross,
-            note: None,
+            note,
             outline: body_outline(),
             last_frame: Instant::now(),
         }
@@ -100,7 +105,7 @@ impl eframe::App for App {
         // Без vsync каждое движение мыши рисовало бы кадр, держим не больше 60 в секунду.
         std::thread::sleep(Duration::from_millis(16).saturating_sub(self.last_frame.elapsed()));
         self.last_frame = Instant::now();
-        let status = self.engine.lock().unwrap().status();
+        let status = lock(&self.shared.engine).status();
         let accent = self.accent();
         ctx.style_mut(|s| {
             s.visuals.selection.bg_fill = accent;
@@ -117,9 +122,12 @@ impl eframe::App for App {
         CentralPanel::default()
             .frame(Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 18, bottom: 18 }))
             .show(ctx, |ui| self.pad_view(ui, &status));
+        if let (true, Some(r)) = (self.show_notes, self.shared.updater.available()) {
+            self.notes_window(ctx, &r);
+        }
 
         if self.cfg != before {
-            self.engine.lock().unwrap().set_config(&self.cfg);
+            lock(&self.shared.engine).set_config(&self.cfg);
             self.unsaved = true;
         }
         if self.unsaved && !ctx.input(|i| i.pointer.any_down()) {
@@ -146,7 +154,7 @@ impl App {
             for (ui, (text, motor)) in c.iter_mut().zip([("Левый мотор", Motor::Left), ("Правый мотор", Motor::Right)])
             {
                 if wide_button(ui, text).clicked() {
-                    self.engine.lock().unwrap().test_motor(motor);
+                    lock(&self.shared.engine).test_motor(motor);
                 }
             }
         });
@@ -174,7 +182,7 @@ impl App {
         });
 
         ui.add_space(8.0);
-        ui.checkbox(&mut self.cfg.low_battery_pulse, "Пульсация при заряде до 30%");
+        ui.checkbox(&mut self.cfg.low_battery_pulse, "Пульсация от 30% и ниже");
 
         ui.add_space(18.0);
         heading(ui, "Запуск", "");
@@ -190,6 +198,7 @@ impl App {
         if wide_button(ui, "Сбросить настройки").clicked() {
             self.cfg = Config::default();
         }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| self.version_row(ui));
     }
 
     fn pad_view(&mut self, ui: &mut Ui, st: &Status) {
@@ -216,7 +225,10 @@ impl App {
         self.route(ui, &left, right, on && st.xbox);
 
         let message = st.error.as_ref().or(self.note.as_ref());
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 396.0), Sense::hover());
+        let phase = self.shared.updater.phase();
+        let strip = !matches!(phase, Phase::Idle | Phase::Checking | Phase::UpToDate | Phase::Failed(_, None));
+        let below = 44.0 + if strip { 52.0 } else { 0.0 };
+        let (area, _) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, below), Sense::hover());
         let mut top = area.top() + 8.0;
         if let Some(m) = message {
             let g = ui.painter().layout(m.clone(), FontId::proportional(13.0), WARN, area.width());
@@ -244,6 +256,90 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new("Нажмите кнопку на схеме, чтобы переназначить").size(13.0).color(DIM));
+            });
+        });
+        if strip {
+            self.update_strip(ui, &phase);
+        }
+    }
+
+    /// Полоса внизу, когда есть новая версия.
+    fn update_strip(&mut self, ui: &mut Ui, phase: &Phase) {
+        ui.add_space(8.0);
+        Frame::new().fill(PANEL).corner_radius(6).inner_margin(Margin::symmetric(12, 5)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let text = match phase {
+                    Phase::Available(r) => format!("Вышла версия {}", r.version),
+                    Phase::Downloading(r) => format!("Скачиваю версию {}…", r.version),
+                    Phase::Restarting => "Перезапускаюсь…".into(),
+                    Phase::Failed(e, _) => e.clone(),
+                    _ => String::new(),
+                };
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.shared.updater.available().is_some() {
+                        if ui.button("Обновить").clicked() {
+                            self.install();
+                        }
+                        if ui.button("Что нового").clicked() {
+                            self.show_notes = true;
+                        }
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(text).truncate()));
+                });
+            });
+        });
+    }
+
+    fn install(&mut self) {
+        self.show_notes = false;
+        self.shared.updater.install_async(false, || {
+            tray::quit();
+        });
+    }
+
+    fn notes_window(&mut self, ctx: &Context, r: &Release) {
+        let mut open = true;
+        egui::Window::new(format!("Версия {}", r.version))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size([460.0, 320.0])
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.label(update::plain_notes(&r.notes));
+                });
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Геймпад отключится на несколько секунд. Лучше обновляться не во время игры.")
+                        .size(13.0)
+                        .color(DIM),
+                );
+                ui.add_space(4.0);
+                if ui.button("Обновить").clicked() {
+                    self.install();
+                }
+            });
+        self.show_notes &= open;
+    }
+
+    fn version_row(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let text = match self.shared.updater.phase() {
+                Phase::Checking => "Проверяю обновления…".to_string(),
+                Phase::UpToDate => format!("Версия {}, последняя", update::version()),
+                Phase::Failed(e, None) => {
+                    ui.add(Label::new(RichText::new("Не удалось проверить").size(13.0).color(WARN))).on_hover_text(e);
+                    String::new()
+                }
+                _ => format!("Версия {}", update::version()),
+            };
+            ui.label(RichText::new(text).size(13.0).color(DIM));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let r = ui.add(Button::new(RichText::new("Проверить").size(13.0)));
+                if r.on_hover_text("Проверить обновления").clicked() {
+                    self.shared.updater.check_async();
+                }
             });
         });
     }

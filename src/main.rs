@@ -6,20 +6,45 @@ mod ui;
 mod window;
 
 use eframe::egui;
+use gamepro_bridge::log::{log, log_panics};
+use gamepro_bridge::run::lock;
+use gamepro_bridge::update::{self, Updater};
 use gamepro_bridge::{config::Config, engine::Engine};
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 pub const TITLE: &str = "GamePro Bridge";
-pub type SharedEngine = Arc<Mutex<Engine>>;
 
-fn main() -> anyhow::Result<()> {
-    let Some(show) = window::first_instance() else { return Ok(()) };
-    let engine: SharedEngine = Arc::new(Mutex::new(Engine::start(Config::load(&Config::path()))));
-    tray::spawn(engine.clone());
+/// Общее для окна и значка в трее.
+#[derive(Clone)]
+pub struct Shared {
+    pub engine: Arc<Mutex<Engine>>,
+    pub updater: Arc<Updater>,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    log_panics();
+    if args.first().is_some_and(|a| a == update::INSTALL_ARG) {
+        return update::install_main(&args[1..]);
+    }
+    // Сборка для проверки отката неудачного обновления.
+    if option_env!("GPB_BREAK").is_some() {
+        std::process::exit(3);
+    }
+    let Some(show) = window::first_instance() else { return };
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    log(&format!("запуск, версия {}", update::version()));
+
+    let shared = Shared {
+        engine: Arc::new(Mutex::new(Engine::start(Config::load(&Config::path())))),
+        updater: Updater::start(),
+    };
+    tray::spawn(shared.clone());
 
     let (tx, open) = mpsc::channel();
-    if !std::env::args().any(|a| a == window::TRAY_ARG) {
-        tx.send(())?;
+    if !has(window::TRAY_ARG) {
+        let _ = tx.send(());
     }
     std::thread::spawn(move || {
         while show.wait() {
@@ -28,32 +53,44 @@ fn main() -> anyhow::Result<()> {
             }
         }
     });
+    let mut note = if has(update::UPDATED_ARG) {
+        Some(format!("Программа обновлена до версии {}", update::version()))
+    } else if has(update::FAILED_ARG) {
+        Some("Обновление не установилось, работает прежняя версия. Подробности в bridge.log".into())
+    } else {
+        None
+    };
 
     // В трее окна нет совсем: не тратятся ни процессор, ни видеопамять.
     while open.recv().is_ok() {
-        run_window(engine.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
-        window::finish_close();
-        while open.try_recv().is_ok() {}
-        if !engine.lock().unwrap().config().close_to_tray {
+        // Сбой графики не повод отключать геймпад: остаёмся в трее.
+        if let Err(e) = run_window(shared.clone(), note.take()) {
+            log(&format!("окно не открылось: {e}"));
+        } else if !lock(&shared.engine).config().close_to_tray {
             break;
         }
+        window::finish_close();
+        while open.try_recv().is_ok() {}
     }
-    engine.lock().unwrap().stop();
-    Ok(())
+    // Значок убирает и процесс завершает поток трея; если его нет, выходим сами.
+    if tray::quit() {
+        std::thread::sleep(Duration::from_secs(30));
+    }
+    lock(&shared.engine).stop();
 }
 
-fn run_window(engine: SharedEngine) -> eframe::Result {
+fn run_window(shared: Shared, note: Option<String>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
-            .with_inner_size([940.0, 540.0])
+            .with_inner_size([940.0, 580.0])
             .with_resizable(false)
             .with_maximize_button(false)
-            .with_icon(egui::IconData { rgba: icon::rgba(64), width: 64, height: 64 }),
+            .with_icon(egui::IconData { rgba: icon::rgba(64, false), width: 64, height: 64 }),
         // Частоту кадров задаёт само окно; ожидание vsync в драйвере зря грузит процессор.
         vsync: false,
         run_and_return: true,
         ..Default::default()
     };
-    eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(ui::App::new(cc, engine)))))
+    eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(ui::App::new(cc, shared, note)))))
 }

@@ -5,5 +5,6 @@ pub mod hid;
 pub mod hidhide;
 pub mod log;
 pub mod run;
+pub mod update;
 pub mod usbip;
 pub mod xpad;

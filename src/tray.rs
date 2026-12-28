@@ -1,51 +1,109 @@
 //! Значок в трее со своим потоком и очередью сообщений.
 
-use crate::{icon, window, SharedEngine, TITLE};
+use crate::{icon, window, Shared, TITLE};
 use gamepro_bridge::log::log;
+use gamepro_bridge::run::lock;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-pub fn spawn(engine: SharedEngine) {
+static THREAD: AtomicU32 = AtomicU32::new(0);
+
+pub fn spawn(shared: Shared) {
     std::thread::spawn(move || {
-        if let Err(e) = run() {
-            log(&format!("значок в трее не создан: {e:#}"));
-            return;
-        }
-        engine.lock().unwrap().stop();
+        run(&shared);
+        lock(&shared.engine).stop();
+        log("выход");
         std::process::exit(0);
     });
 }
 
-/// Возвращается, когда пользователь выбрал «Выход».
-fn run() -> anyhow::Result<()> {
-    let (open, quit) = (MenuItem::new("Открыть", true, None), MenuItem::new("Выход", true, None));
-    let menu = Menu::with_items(&[&open, &quit])?;
-    let quit_id = quit.id().clone();
+/// Просит поток трея убрать значок и завершить программу; `false`, если поток ещё не готов.
+pub fn quit() -> bool {
+    let id = THREAD.load(Ordering::Acquire);
+    id != 0 && unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) != 0 }
+}
+
+fn image(badge: bool) -> tray_icon::Icon {
+    tray_icon::Icon::from_rgba(icon::rgba(32, badge), 32, 32).expect("размер значка верный")
+}
+
+fn build(menu: &Menu) -> Result<TrayIcon, tray_icon::Error> {
+    TrayIconBuilder::new()
+        .with_menu(Box::new(menu.clone()))
+        .with_menu_on_left_click(false)
+        .with_tooltip(TITLE)
+        .with_icon(image(false))
+        .build()
+}
+
+/// Возвращается, когда программу попросили закрыть.
+fn run(shared: &Shared) {
+    unsafe {
+        let mut m: MSG = std::mem::zeroed();
+        // Создаёт очередь сообщений до того, как поток объявит себя готовым.
+        PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+        THREAD.store(GetCurrentThreadId(), Ordering::Release);
+    }
+    let open = MenuItem::new("Открыть", true, None);
+    let update = MenuItem::new("Проверить обновления", true, None);
+    let exit = MenuItem::new("Выход", true, None);
+    let menu = Menu::new();
+    for item in [&open, &update, &exit] {
+        let _ = menu.append(item);
+    }
+    let (exit_id, update_id, updater) = (exit.id().clone(), update.id().clone(), shared.updater.clone());
     MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-        if e.id == quit_id {
-            unsafe { PostQuitMessage(0) };
-        } else {
-            window::request_show();
+        if e.id == exit_id {
+            quit();
+            return;
         }
+        if e.id == update_id && updater.available().is_none() {
+            updater.check_async();
+        }
+        window::request_show(); // ход проверки и список изменений показывает окно
     }));
     TrayIconEvent::set_event_handler(Some(|e| {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
             window::request_show();
         }
     }));
-    let _tray = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
-        .with_menu_on_left_click(false)
-        .with_tooltip(TITLE)
-        .with_icon(tray_icon::Icon::from_rgba(icon::rgba(32), 32, 32)?)
-        .build()?;
+
+    let mut tray = build(&menu);
+    if let Err(e) = &tray {
+        log(&format!("значок в трее пока не создан: {e}"));
+    }
+    let mut shown: Option<String> = None;
     unsafe {
+        SetTimer(std::ptr::null_mut(), 0, 2000, None);
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0) > 0 {
+            if m.message == WM_TIMER && m.hwnd.is_null() {
+                // При входе в Windows панель задач бывает ещё не готова.
+                if tray.is_err() {
+                    tray = build(&menu);
+                    shown = None;
+                }
+                let new = shared.updater.available().map(|r| r.version);
+                if let (Ok(t), true) = (&tray, new != shown) {
+                    let _ = t.set_icon(Some(image(new.is_some())));
+                    let (tip, item) = match &new {
+                        Some(v) => (format!("{TITLE}: доступна версия {v}"), format!("Обновить до версии {v}…")),
+                        None => (TITLE.to_string(), "Проверить обновления".to_string()),
+                    };
+                    let _ = t.set_tooltip(Some(tip));
+                    update.set_text(item);
+                    shown = new;
+                }
+                continue;
+            }
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
     }
-    Ok(())
+    drop(tray);
+    std::thread::sleep(Duration::from_millis(50));
 }

@@ -1,6 +1,7 @@
 //! Значок программы: силуэт геймпада, нарисованный кодом.
 
-pub fn rgba(size: u32) -> Vec<u8> {
+/// `badge` — оранжевая отметка «есть обновление».
+pub fn rgba(size: u32, badge: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
@@ -13,6 +14,11 @@ pub fn rgba(size: u32) -> Vec<u8> {
                     body += 1;
                     mark += in_mark(px, py) as u32;
                 }
+            }
+            let (dx, dy) = ((x as f32 + 0.5) / size as f32 - 0.8, (y as f32 + 0.5) / size as f32 - 0.2);
+            if badge && dx.hypot(dy) < 0.19 {
+                out.extend([0xFF, 0x9A, 0x2B, 0xFF]);
+                continue;
             }
             let mix = |a: u32, b: u32| if body == 0 { 0 } else { ((a * (body - mark) + b * mark) / body) as u8 };
             out.extend([mix(0x4D, 255), mix(0x8D, 255), 255, (body * 255 / 16) as u8]);

@@ -1,0 +1,429 @@
+//! Обновления по воздуху из релизов GitHub.
+//!
+//! Релизы скачивает системный curl без входа в GitHub. Если репозиторий закрыт, помогает установленный
+//! GitHub CLI (`gh`), в котором пользователь уже вошёл: ключ доступа программа не видит и не хранит.
+//!
+//! Замену выполняет сам скачанный файл с ключом `--install`: ждёт выхода старой версии, ставит себя
+//! на её место и запускает. Если новая версия сразу падает, возвращает прежнюю.
+
+use crate::log::log;
+use crate::run::{lock, run};
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const REPO: &str = "Lemonchellaa/gamepro-bridge";
+const ASSET: &str = "GameProBridge.exe";
+const FIRST_CHECK: Duration = Duration::from_secs(20);
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// Сколько новая версия должна проработать, чтобы считаться исправной.
+const TRIAL: Duration = Duration::from_secs(8);
+
+pub const INSTALL_ARG: &str = "--install";
+pub const UPDATED_ARG: &str = "--updated";
+pub const FAILED_ARG: &str = "--update-failed";
+
+/// Версию можно подменить при сборке (GPB_VERSION), чтобы проверить обновление на настоящем релизе.
+pub fn version() -> &'static str {
+    option_env!("GPB_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    pub version: String,
+    pub notes: String,
+    tag: String,
+    url: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Phase {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Release),
+    Downloading(Release),
+    /// Скачано и проверено, программа закрывается для замены.
+    Restarting,
+    /// Текст ошибки и релиз, если не удалась именно установка.
+    Failed(String, Option<Release>),
+}
+
+fn parse_version(s: &str) -> Option<[u32; 3]> {
+    let mut parts = s.trim().trim_start_matches('v').split('.').map(|p| p.parse().ok());
+    let v = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(v)
+}
+
+fn is_newer(candidate: &str, current: &str) -> bool {
+    matches!((parse_version(candidate), parse_version(current)), (Some(a), Some(b)) if a > b)
+}
+
+fn parse_release(json: &str) -> Result<Release> {
+    #[derive(Deserialize)]
+    struct Asset {
+        name: String,
+        browser_download_url: String,
+        size: u64,
+        digest: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Gh {
+        tag_name: String,
+        body: Option<String>,
+        assets: Vec<Asset>,
+    }
+    let r: Gh = serde_json::from_str(json).context("непонятный ответ GitHub")?;
+    let a = r.assets.into_iter().find(|a| a.name == ASSET).context("в релизе нет программы")?;
+    // Без контрольной суммы не ставим: проверить скачанное было бы нечем.
+    let sha256 =
+        a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).context("у релиза нет контрольной суммы")?;
+    Ok(Release {
+        version: r.tag_name.trim_start_matches('v').to_string(),
+        notes: r.body.unwrap_or_default().replace("\r\n", "\n"),
+        sha256: sha256.to_ascii_lowercase(),
+        tag: r.tag_name,
+        url: a.browser_download_url,
+        size: a.size,
+    })
+}
+
+fn gh() -> Option<PathBuf> {
+    let fixed = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"GitHub CLI\gh.exe"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    fixed.into_iter().chain(std::env::split_paths(&path).map(|p| p.join("gh.exe"))).find(|p| p.is_file())
+}
+
+fn curl(args: &[&str], timeout: Duration) -> Result<String> {
+    let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+        .join(r"System32\curl.exe");
+    let mut all = vec!["-fsSL", "--proto", "=https", "--connect-timeout", "15"];
+    all.extend(args);
+    run(&exe, &all, timeout)
+}
+
+/// Сначала анонимно, затем через `gh`; в журнал попадают обе причины отказа.
+fn either(via_curl: impl Fn() -> Result<String>, via_gh: impl Fn(&Path) -> Result<String>) -> Result<String> {
+    via_curl().or_else(|first| {
+        let second = match gh() {
+            Some(exe) => match via_gh(&exe) {
+                Ok(s) => return Ok(s),
+                Err(e) => format!("{e:#}"),
+            },
+            None => "GitHub CLI не установлен".into(),
+        };
+        log(&format!("обновления: {first:#}; {second}"));
+        bail!("GitHub недоступен или нет доступа к релизам")
+    })
+}
+
+fn latest() -> Result<Release> {
+    let t = Duration::from_secs(40);
+    let api = format!("repos/{REPO}/releases/latest");
+    let json = either(|| curl(&[&format!("https://api.github.com/{api}")], t), |exe| run(exe, &["api", &api], t))?;
+    parse_release(&json)
+}
+
+fn verify(file: &Path, r: &Release) -> Result<()> {
+    let data = std::fs::read(file)?;
+    if data.len() as u64 != r.size {
+        bail!("файл скачался не полностью");
+    }
+    if !data.starts_with(b"MZ") {
+        bail!("скачанный файл не программа");
+    }
+    if format!("{:x}", Sha256::digest(&data)) != r.sha256 {
+        bail!("контрольная сумма не совпала");
+    }
+    Ok(())
+}
+
+fn download(r: &Release, to: &Path) -> Result<()> {
+    let dest = to.to_string_lossy().to_string();
+    let t = Duration::from_secs(600);
+    either(
+        || curl(&["-o", &dest, &r.url], t),
+        |exe| run(exe, &["release", "download", &r.tag, "-R", REPO, "-p", ASSET, "-O", &dest, "--clobber"], t),
+    )?;
+    verify(to, r).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
+}
+
+fn new_path(exe: &Path) -> PathBuf {
+    exe.with_extension("new.exe")
+}
+
+fn old_path(exe: &Path) -> PathBuf {
+    exe.with_extension("old.exe")
+}
+
+#[derive(Default)]
+pub struct Updater {
+    phase: Mutex<Phase>,
+}
+
+impl Updater {
+    /// Проверяет вскоре после запуска и дальше раз в 6 часов. Сам ничего не устанавливает.
+    pub fn start() -> Arc<Self> {
+        let me = Arc::new(Self::default());
+        let u = me.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(FIRST_CHECK);
+            if let Ok(exe) = std::env::current_exe() {
+                // К этому времени программа, которая ставила обновление, уже закончила.
+                let _ = std::fs::remove_file(new_path(&exe));
+                let _ = std::fs::remove_file(old_path(&exe));
+            }
+            loop {
+                u.check(false);
+                std::thread::sleep(CHECK_EVERY);
+            }
+        });
+        me
+    }
+
+    pub fn phase(&self) -> Phase {
+        lock(&self.phase).clone()
+    }
+
+    /// Доступный релиз, пока его не начали ставить.
+    pub fn available(&self) -> Option<Release> {
+        match self.phase() {
+            Phase::Available(r) | Phase::Failed(_, Some(r)) => Some(r),
+            _ => None,
+        }
+    }
+
+    pub fn check_async(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || me.check(true));
+    }
+
+    fn check(&self, manual: bool) {
+        let before = {
+            let mut p = lock(&self.phase);
+            if matches!(*p, Phase::Checking | Phase::Downloading(_) | Phase::Restarting) {
+                return;
+            }
+            std::mem::replace(&mut *p, Phase::Checking)
+        };
+        let next = match latest() {
+            Ok(r) if is_newer(&r.version, version()) => {
+                log(&format!("обновления: доступна версия {}", r.version));
+                Phase::Available(r)
+            }
+            Ok(_) => Phase::UpToDate,
+            Err(e) if manual => Phase::Failed(format!("{e:#}"), None),
+            // Фоновая неудача (например, нет сети) не должна прятать уже найденное обновление.
+            Err(_) => before,
+        };
+        *lock(&self.phase) = next;
+    }
+
+    /// Скачивает и проверяет обновление, затем зовёт `quit`: замена начнётся, когда программа выйдет.
+    pub fn install_async(self: &Arc<Self>, in_tray: bool, quit: impl FnOnce() + Send + 'static) {
+        let r = {
+            let mut p = lock(&self.phase);
+            let (Phase::Available(r) | Phase::Failed(_, Some(r))) = &*p else { return };
+            let r = r.clone();
+            *p = Phase::Downloading(r.clone());
+            r
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let go = || -> Result<()> {
+                let exe = std::env::current_exe()?;
+                let new = new_path(&exe);
+                download(&r, &new)?;
+                let mut cmd = Command::new(&new);
+                cmd.arg(INSTALL_ARG).arg(std::process::id().to_string()).arg(&exe);
+                if in_tray {
+                    cmd.arg("--tray");
+                }
+                let mut child = cmd.spawn().context("новая версия не запускается")?;
+                std::thread::sleep(Duration::from_millis(700));
+                if child.try_wait()?.is_some() {
+                    bail!("новая версия не запускается");
+                }
+                Ok(())
+            };
+            match go() {
+                Ok(()) => {
+                    log(&format!("обновления: ставлю {} вместо {}", r.version, version()));
+                    *lock(&me.phase) = Phase::Restarting;
+                    quit();
+                }
+                Err(e) => {
+                    log(&format!("обновления: не установлено: {e:#}"));
+                    *lock(&me.phase) = Phase::Failed(format!("Обновление не установилось: {e:#}"), Some(r));
+                }
+            }
+        });
+    }
+}
+
+/// Ждёт завершения процесса; `false`, если он не вышел за отведённое время.
+fn wait_exit(pid: u32, timeout: Duration) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return true;
+        }
+        let done = WaitForSingleObject(h, timeout.as_millis() as u32) == WAIT_OBJECT_0;
+        CloseHandle(h);
+        done
+    }
+}
+
+/// Антивирус и сама Windows могут ненадолго удерживать файл.
+fn retry<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match f() {
+            Err(_) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(200)),
+            r => return r,
+        }
+    }
+}
+
+/// Ставит `new` на место `target`, прежняя версия остаётся в `*.old.exe`. При ошибке всё как было.
+fn swap(new: &Path, target: &Path) -> Result<()> {
+    let old = old_path(target);
+    let _ = std::fs::remove_file(&old);
+    retry(|| std::fs::rename(target, &old)).context("не удалось убрать прежнюю версию")?;
+    if let Err(e) = retry(|| std::fs::copy(new, target)) {
+        let _ = std::fs::remove_file(target);
+        retry(|| std::fs::rename(&old, target)).context("не удалось вернуть прежнюю версию")?;
+        return Err(e).context("не удалось записать новую версию");
+    }
+    Ok(())
+}
+
+fn rollback(target: &Path) -> Result<()> {
+    retry(|| std::fs::remove_file(target))?;
+    retry(|| std::fs::rename(old_path(target), target))?;
+    Ok(())
+}
+
+/// Режим `--install <pid> <файл> [--tray]`: выполняется скачанной копией.
+pub fn install_main(args: &[String]) {
+    let (Some(pid), Some(target)) = (args.first().and_then(|p| p.parse().ok()), args.get(1).map(PathBuf::from)) else {
+        return;
+    };
+    let extra: Vec<&String> = args[2..].iter().collect();
+    if !wait_exit(pid, Duration::from_secs(40)) {
+        log("обновления: прежняя версия не закрылась, замена отменена");
+        return;
+    }
+    let start = |flag: &str| Command::new(&target).arg(flag).args(&extra).spawn();
+    let result = (|| -> Result<()> {
+        swap(&std::env::current_exe()?, &target)?;
+        let mut child = match start(UPDATED_ARG) {
+            Ok(c) => c,
+            Err(e) => {
+                rollback(&target)?;
+                return Err(e.into());
+            }
+        };
+        let t = Instant::now();
+        while t.elapsed() < TRIAL {
+            if let Some(code) = child.try_wait()? {
+                if code.success() {
+                    break; // пользователь сам закрыл программу
+                }
+                rollback(&target)?;
+                bail!("новая версия упала ({code}), возвращена прежняя");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => log(&format!("обновления: версия {} установлена", version())),
+        Err(e) => {
+            log(&format!("обновления: {e:#}"));
+            let _ = start(FAILED_ARG);
+        }
+    }
+}
+
+/// Текст релиза без разметки Markdown.
+pub fn plain_notes(md: &str) -> String {
+    md.lines()
+        .map(|l| {
+            let l = l.trim_end().replace("**", "").replace('`', "");
+            match l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
+                Some(x) => format!("• {x}"),
+                None => l.trim_start_matches('#').trim_start().to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json(digest: &str) -> String {
+        format!(
+            r##"{{"tag_name":"v0.3.0","body":"# Новое\r\n- **Раз**","assets":[
+            {{"name":"other.zip","browser_download_url":"x","size":1,"digest":null}},
+            {{"name":"GameProBridge.exe","browser_download_url":"https://e/x.exe","size":5,"digest":{digest}}}]}}"##
+        )
+    }
+
+    #[test]
+    fn versions() {
+        assert!(is_newer("v0.10.0", "0.9.9"));
+        assert!(!is_newer("0.2.0", "0.2.0"));
+        assert!(!is_newer("0.1.9", "0.2.0"));
+        for bad in ["", "1.2", "1.2.3.4", "1.2.x", "latest"] {
+            assert!(!is_newer(bad, "0.0.1"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn release_requires_checksum() {
+        let r = parse_release(&json(r#""sha256:ABCD""#)).unwrap();
+        assert_eq!((r.version.as_str(), r.sha256.as_str(), r.size), ("0.3.0", "abcd", 5));
+        assert_eq!(plain_notes(&r.notes), "Новое\n• Раз");
+        assert!(parse_release(&json("null")).is_err());
+        assert!(parse_release("{}").is_err());
+    }
+
+    #[test]
+    fn verify_swap_and_rollback() {
+        let dir = std::env::temp_dir().join(format!("gpb-upd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, new) = (dir.join("a.exe"), dir.join("a.new.exe"));
+        std::fs::write(&exe, "old").unwrap();
+        std::fs::write(&new, "MZnew").unwrap();
+        let mut r = parse_release(&json(r#""sha256:00""#)).unwrap();
+        assert!(verify(&new, &r).is_err());
+        r.sha256 = format!("{:x}", Sha256::digest(b"MZnew"));
+        verify(&new, &r).unwrap();
+        r.size = 4;
+        assert!(verify(&new, &r).is_err());
+
+        swap(&new, &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZnew");
+        rollback(&exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        // Нет новой версии: прежняя остаётся на месте.
+        assert!(swap(&dir.join("missing.exe"), &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    }
+}

@@ -1,7 +1,7 @@
-//! Журнал связи bridge.log рядом с программой, время UTC.
+//! Журнал bridge.log рядом с программой.
 
 use std::io::Write;
-use std::time::{SystemTime, UNIX_EPOCH};
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
 const LIMIT: u64 = 512 * 1024;
 
@@ -11,8 +11,21 @@ pub fn log(text: &str) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > LIMIT) {
         let _ = std::fs::rename(&path, path.with_extension("old.log"));
     }
-    let s = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() % 86400;
+    let t = unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{:02}:{:02}:{:02} {text}", s / 3600, s / 60 % 60, s % 60);
+        let _ = writeln!(
+            f,
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {text}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        );
     }
+}
+
+/// Паника любого потока попадает в журнал: консоли у программы нет.
+pub fn log_panics() {
+    std::panic::set_hook(Box::new(|p| log(&format!("ВНУТРЕННЯЯ ОШИБКА: {p}"))));
 }

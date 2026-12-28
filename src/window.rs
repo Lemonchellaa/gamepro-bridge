@@ -72,17 +72,25 @@ pub fn reveal() -> bool {
     true
 }
 
+fn autostart_command() -> std::io::Result<String> {
+    Ok(format!("\"{}\" {TRAY_ARG}", std::env::current_exe()?.display()))
+}
+
+/// Включён ли автозапуск именно этого файла: запись на старый путь не считается.
 pub fn autostart() -> bool {
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME)).is_ok()
+    let saved = RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME));
+    matches!((saved, autostart_command()), (Ok(a), Ok(b)) if a.eq_ignore_ascii_case(&b))
 }
 
 pub fn set_autostart(on: bool) -> std::io::Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
     if on {
-        let exe = std::env::current_exe()?;
-        key.set_value(RUN_NAME, &format!("\"{}\" {TRAY_ARG}", exe.display()))
+        key.set_value(RUN_NAME, &autostart_command()?)
     } else {
-        key.delete_value(RUN_NAME)
+        match key.delete_value(RUN_NAME) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! Виртуальный Xbox 360: USB/IP-сервер на 127.0.0.1, к которому подключается драйвер USBip-win2.
 
-use crate::{run::run, xpad};
+use crate::run::{boost_thread, lock, run};
+use crate::xpad;
 use anyhow::{bail, Context, Result};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -102,28 +103,33 @@ impl VirtualPad {
     }
 
     pub fn connected(&self) -> bool {
-        self.shared.state.lock().unwrap().socket.is_some()
+        lock(&self.shared.state).socket.is_some()
     }
 
     pub fn update(&self, x: &xpad::XState) {
-        let mut s = self.shared.state.lock().unwrap();
+        let mut s = lock(&self.shared.state);
         let r = x.report();
         if s.report != Some(r) {
             s.report = Some(r);
             s.dirty = true;
-            let _ = s.flush();
+            if s.flush().is_err() {
+                // Ответ мог уйти частично, поток данных испорчен: движок подключит геймпад заново.
+                if let Some(sock) = s.socket.take() {
+                    let _ = sock.shutdown(Shutdown::Both);
+                }
+            }
         }
     }
 
     pub fn rumble(&self) -> Rumble {
-        self.shared.state.lock().unwrap().rumble
+        lock(&self.shared.state).rumble
     }
 }
 
 impl Drop for VirtualPad {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        if let Some(s) = self.shared.state.lock().unwrap().socket.take() {
+        if let Some(s) = lock(&self.shared.state).socket.take() {
             let _ = s.shutdown(Shutdown::Both);
         }
     }
@@ -194,7 +200,7 @@ fn serve(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
             s.read_exact(&mut bus)?;
             let known = bus.starts_with(BUS_ID.as_bytes()) && bus[BUS_ID.len()] == 0;
             {
-                let mut st = shared.state.lock().unwrap();
+                let mut st = lock(&shared.state);
                 if !known || st.socket.is_some() || shared.stop.load(Ordering::Relaxed) {
                     return s.write_all(&op_reply(REQ_IMPORT, 1));
                 }
@@ -206,7 +212,7 @@ fn serve(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
                 st.socket = Some(s.try_clone()?);
             }
             let res = urb_loop(s, shared);
-            let mut st = shared.state.lock().unwrap();
+            let mut st = lock(&shared.state);
             st.socket = None;
             st.pending.clear();
             st.rumble = Rumble::default();
@@ -217,6 +223,7 @@ fn serve(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
 }
 
 fn urb_loop(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
+    boost_thread();
     let mut h = [0u8; 48];
     loop {
         s.read_exact(&mut h)?;
@@ -229,7 +236,7 @@ fn urb_loop(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
                 }
                 let mut data = vec![0u8; if dir_in { 0 } else { len }];
                 s.read_exact(&mut data)?;
-                let mut st = shared.state.lock().unwrap();
+                let mut st = lock(&shared.state);
                 let reply = if ep == 0 {
                     match xpad::control(h[40..48].try_into().unwrap()) {
                         Some(d) if dir_in => ret_submit(seq, 0, d.len().min(len), &d[..d.len().min(len)]),
@@ -251,7 +258,7 @@ fn urb_loop(mut s: TcpStream, shared: &Shared) -> io::Result<()> {
             }
             CMD_UNLINK => {
                 let target = be32(&h, 20);
-                let mut st = shared.state.lock().unwrap();
+                let mut st = lock(&shared.state);
                 let found = st.pending.iter().position(|p| p.0 == target).map(|i| st.pending.remove(i));
                 s.write_all(&ret_unlink(seq, if found.is_some() { ECONNRESET } else { 0 }))?;
             }
