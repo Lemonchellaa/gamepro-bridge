@@ -7,7 +7,8 @@
 3. `usbip.rs` и `xpad.rs` отвечают драйверу usbip-win2 по протоколу USB/IP так, как отвечал бы проводной Xbox 360.
 4. `engine.rs` связывает потоки и отправляет геймпаду вибрацию и цвет.
 5. `touch.rs` превращает касания в действия мыши, `light.rs` считает режимы подсветки, `battery.rs` сглаживает заряд.
-6. `ui.rs`, `widgets.rs`, `shapes.rs` и `theme.rs` рисуют окно.
+6. `setup.rs` скачивает и ставит usbip-win2 и HidHide. Версия, размер и сумма SHA-256 записаны в коде: чтобы перейти на новую версию драйвера, поменяйте их и проверьте программу с ней.
+7. `ui.rs`, `widgets.rs`, `shapes.rs` и `theme.rs` рисуют окно.
 
 ## Переводы
 
@@ -21,6 +22,12 @@ cargo build --release
 
 ```powershell
 cargo test --lib
+```
+
+Настоящие установщики драйверов скачивает и сверяет отдельный тест, запускать их он не станет:
+
+```powershell
+cargo test --lib -- --ignored genuine
 ```
 
 Готовый файл: `target/release/GameProBridge.exe`. Настройки `config.json` и журнал `bridge.log` лежат рядом с программой.

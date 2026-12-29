@@ -30,6 +30,7 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 - **Connection.** Bluetooth and USB. Games do not notice dropouts of up to 15 seconds because the virtual controller stays connected.
 - **Window.** Material 3 Expressive with light and dark themes. Its colors follow the gamepad light.
 - **Languages.** English, Ukrainian and Russian, switched with the globe icon.
+- **Drivers.** What you need is installed with a button right in the window, no need to look for installers.
 - **Updates.** The app finds new versions by itself, installs them only when you agree, and restores the previous one if the new one fails to start.
 
 ## Comparison with DS4Windows
@@ -135,15 +136,27 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/drivers.png" alt="Drivers">
+
+**Drivers**<br>The app downloads and installs what is missing.
+
+</td>
+</tr>
 </table>
 
 ## Installation
 
-1. Install the [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases) driver. It creates the virtual controller.
-2. Optionally install [HidHide](https://github.com/nefarius/HidHide/releases) and hide the real gamepad in it so that games do not see two controllers. The app adds itself to the allowed list.
-3. Download [GameProBridge.exe](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe) to a permanent folder such as `C:\Games\GameProBridge`. Settings (`config.json`) and the log (`bridge.log`) are stored next to it.
-4. Pair the gamepad over Bluetooth: hold **Share + Home** until it starts blinking, then choose “Wireless Controller” in Windows settings.
-5. Run the app. Once the window says “Xbox 360”, you are ready to play.
+1. Download [GameProBridge.exe](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe) to a permanent folder such as `C:\Games\GameProBridge`. Settings (`config.json`) and the log (`bridge.log`) are stored next to it.
+2. Run the app. If the USBip driver is missing, the app offers to install it: click “Install” and allow it when Windows asks. This driver creates the virtual controller.
+3. Optionally install HidHide in the same place. Then click “Customize” and hide the real gamepad so that games do not see two controllers. The app adds itself to the allowed list.
+4. Restart the computer.
+5. Pair the gamepad over Bluetooth: hold **Share + Home** until it starts blinking, then choose “Wireless Controller” in Windows settings.
+6. Open the app. Once the window says “Xbox 360”, you are ready to play.
+
+To open the driver list at any time, click “Xbox 360” at the top of the window. The app installs tested versions from the authors' pages, [usbip-win2](https://github.com/vadimgrn/usbip-win2) and [HidHide](https://github.com/nefarius/HidHide), and starts an installer only if its checksum matches. It never changes drivers that are already installed. You can also install them by hand.
 
 > [!TIP]
 > The file is not code-signed, so Windows may show a warning. Click “More info”, then “Run anyway”.
@@ -213,7 +226,7 @@ Steam or a game recolors it when it sees the real gamepad. The app restores your
 <details>
 <summary><b>The game does not see the gamepad</b></summary>
 
-Make sure usbip-win2 is installed and the window says “Xbox 360”. The reason for an error is shown in the window and written to `bridge.log`.
+Click the label to the right of the gamepad name and check that USBip is installed. A restart is needed after installing the driver. When everything is ready, the window says “Xbox 360”. The reason for an error is shown in the window and written to `bridge.log`.
 
 </details>
 

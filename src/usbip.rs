@@ -75,6 +75,10 @@ fn driver() -> Result<PathBuf> {
     Ok(exe)
 }
 
+pub fn installed() -> bool {
+    driver().is_ok()
+}
+
 fn attach(exe: &Path, port: u16) -> Result<()> {
     run(exe, &["-t", &port.to_string(), "attach", "-r", "127.0.0.1", "-b", BUS_ID, "--once"], Duration::from_secs(10))
         .context(tr("USBip не подключил виртуальный геймпад"))?;

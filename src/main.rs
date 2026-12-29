@@ -12,6 +12,7 @@ use eframe::egui;
 use gamepro_bridge::lang::{tr, trf};
 use gamepro_bridge::log::{log, log_panics};
 use gamepro_bridge::run::lock;
+use gamepro_bridge::setup::Setup;
 use gamepro_bridge::update::{self, Updater};
 use gamepro_bridge::{config::Config, engine::Engine};
 use std::sync::{mpsc, Arc, Mutex};
@@ -24,6 +25,7 @@ pub const TITLE: &str = "GamePro Bridge";
 pub struct Shared {
     pub engine: Arc<Mutex<Engine>>,
     pub updater: Arc<Updater>,
+    pub setup: Arc<Setup>,
 }
 
 fn main() {
@@ -55,7 +57,8 @@ fn app() {
 
     let cfg = Config::load(&Config::path());
     cfg.apply_lang();
-    let shared = Shared { engine: Arc::new(Mutex::new(Engine::start(cfg))), updater: Updater::start() };
+    let shared =
+        Shared { engine: Arc::new(Mutex::new(Engine::start(cfg))), updater: Updater::start(), setup: Setup::new() };
     tray::spawn(shared.clone());
 
     let (tx, open) = mpsc::channel();

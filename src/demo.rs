@@ -8,6 +8,7 @@ use gamepro_bridge::engine::{Engine, Status};
 use gamepro_bridge::lang::{tr, Lang};
 use gamepro_bridge::light::Effect;
 use gamepro_bridge::model::{Model, PadInfo};
+use gamepro_bridge::setup::{Item, Setup, Step};
 use gamepro_bridge::update::{Phase, Release, Updater};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -72,8 +73,8 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.7.0".into();
-    release.notes = include_str!("../docs/releases/0.6.0.md").into();
+    release.version = "0.8.0".into();
+    release.notes = include_str!("../docs/releases/0.7.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),
@@ -81,7 +82,20 @@ pub fn shared() -> Shared {
         Some("bad") => Phase::Failed(tr("контрольная сумма не совпала").into(), Some(release)),
         _ => Phase::Idle,
     };
-    Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase) }
+    // Драйвер: `none` не установлен, `load` скачивается, `run` ставится, `done` готов, `bad` ошибка.
+    let item = |k: &str| {
+        let (installed, step) = match get(k).as_deref() {
+            Some("none") => (false, Step::Idle),
+            Some("load") => (false, Step::Downloading(45)),
+            Some("run") => (false, Step::Installing),
+            Some("done") => (true, Step::Done),
+            Some("bad") => (false, Step::Failed(tr("не удалось скачать, проверьте интернет").into())),
+            _ => (true, Step::Idle),
+        };
+        Item { installed, step }
+    };
+    let setup = Setup::demo([item("usbip"), item("hidhide")]);
+    Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase), setup }
 }
 
 fn number(key: &str) -> Option<f64> {

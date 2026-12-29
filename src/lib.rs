@@ -10,6 +10,7 @@ pub mod light;
 pub mod log;
 pub mod model;
 pub mod run;
+pub mod setup;
 pub mod shapes;
 pub mod theme;
 pub mod touch;

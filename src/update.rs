@@ -104,7 +104,7 @@ fn gh() -> Option<PathBuf> {
     fixed.into_iter().chain(std::env::split_paths(&path).map(|p| p.join("gh.exe"))).find(|p| p.is_file())
 }
 
-fn curl(args: &[&str], timeout: Duration) -> Result<String> {
+pub fn curl(args: &[&str], timeout: Duration) -> Result<String> {
     let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
         .join(r"System32\curl.exe");
     let mut all =

@@ -244,6 +244,25 @@ const TEXT: &[[&str; 3]] = &[
     ["скачанный файл не программа", "завантажений файл не є програмою", "the downloaded file is not an app"],
     ["контрольная сумма не совпала", "контрольна сума не збіглася", "the checksum does not match"],
     ["новая версия не запускается", "нова версія не запускається", "the new version does not start"],
+    // Драйверы
+    ["Драйверы", "Драйвери", "Drivers"],
+    ["Установить", "Встановити", "Install"],
+    ["Установлен", "Встановлено", "Installed"],
+    ["Повторить", "Повторити", "Try again"],
+    ["Нужен драйвер USBip: без него игры не увидят геймпад.", "Потрібен драйвер USBip: без нього ігри не побачать геймпад.", "The USBip driver is required: without it games will not see the gamepad."],
+    ["Создаёт виртуальный Xbox 360. Без него игры не увидят геймпад.", "Створює віртуальний Xbox 360. Без нього ігри не побачать геймпад.", "Creates the virtual Xbox 360. Without it games will not see the gamepad."],
+    ["Прячет настоящий геймпад, чтобы игры не видели сразу два. Ставить не обязательно.", "Ховає справжній геймпад, щоб ігри не бачили одразу два. Встановлювати не обов’язково.", "Hides the real gamepad so that games do not see two at once. Optional."],
+    ["Скачиваю: {}%", "Завантажую: {}%", "Downloading: {}%"],
+    ["Устанавливаю. Если Windows спросит разрешение, нажмите «Да».", "Встановлюю. Якщо Windows запитає дозвіл, натисніть «Так».", "Installing. If Windows asks for permission, click “Yes”."],
+    ["Установлен. Перезагрузите компьютер, чтобы драйвер заработал.", "Встановлено. Перезавантажте комп’ютер, щоб драйвер запрацював.", "Installed. Restart the computer for the driver to work."],
+    ["Не установился: {}.", "Не встановився: {}.", "Not installed: {}."],
+    ["Установщики скачиваются со страниц авторов на GitHub и сверяются по контрольной сумме. Перед установкой Windows спросит разрешение.", "Інсталятори завантажуються зі сторінок авторів на GitHub і звіряються за контрольною сумою. Перед встановленням Windows запитає дозвіл.", "Installers are downloaded from their authors' GitHub pages and checked by checksum. Windows will ask for permission before installing."],
+    ["установщик закончил, но драйвер не появился", "інсталятор завершив роботу, але драйвер не з’явився", "the installer finished but the driver did not appear"],
+    ["не удалось скачать, проверьте интернет", "не вдалося завантажити, перевірте інтернет", "the download failed, check your internet connection"],
+    ["Windows не получила разрешение на установку", "Windows не отримала дозвіл на встановлення", "Windows did not get permission to install"],
+    ["установщик не запустился, код {}", "інсталятор не запустився, код {}", "the installer did not start, code {}"],
+    ["Windows сейчас устанавливает другую программу, попробуйте позже", "Windows зараз встановлює іншу програму, спробуйте пізніше", "Windows is installing another app, try again later"],
+    ["установщик сообщил об ошибке, код {}", "інсталятор повідомив про помилку, код {}", "the installer reported an error, code {}"],
     ["Обновление не установилось: {}", "Оновлення не встановилося: {}", "The update was not installed: {}"],
 ];
 
@@ -251,7 +270,7 @@ const TEXT: &[[&str; 3]] = &[
 mod tests {
     use super::*;
 
-    const SOURCES: [&str; 11] = [
+    const SOURCES: [&str; 12] = [
         include_str!("ui.rs"),
         include_str!("tray.rs"),
         include_str!("main.rs"),
@@ -263,6 +282,7 @@ mod tests {
         include_str!("update.rs"),
         include_str!("usbip.rs"),
         include_str!("model.rs"),
+        include_str!("setup.rs"),
     ];
 
     /// Строки в кавычках из кода без комментариев и тестов.

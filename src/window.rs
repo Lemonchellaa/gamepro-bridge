@@ -59,6 +59,11 @@ fn find() -> HWND {
     unsafe { FindWindowW(wide("Window Class").as_ptr(), wide(crate::TITLE).as_ptr()) }
 }
 
+/// Окно программы для системных вопросов.
+pub fn handle() -> isize {
+    find() as isize
+}
+
 /// Выводит открытое окно вперёд; `false`, если окна сейчас нет.
 pub fn reveal() -> bool {
     let h = find();
@@ -102,7 +107,7 @@ pub fn set_autostart(on: bool) -> std::io::Result<()> {
     }
 }
 
-/// Открывает страницу в браузере.
+/// Открывает страницу в браузере или программу.
 pub fn browse(url: &str) {
     let (verb, url) = (wide("open"), wide(url));
     unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };

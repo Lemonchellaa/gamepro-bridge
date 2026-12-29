@@ -6,10 +6,12 @@ use eframe::egui::*;
 use gamepro_bridge::config::{default_target, Config, Target};
 use gamepro_bridge::ds4::{Btn, Link};
 use gamepro_bridge::engine::{Motor, Status};
+use gamepro_bridge::hidhide;
 use gamepro_bridge::lang::{self, tr, trf, Lang};
 use gamepro_bridge::light::{clock, hue_color, hue_of, Effect, Now};
 use gamepro_bridge::model::Model;
 use gamepro_bridge::run::lock;
+use gamepro_bridge::setup::{Item, Part, Step};
 use gamepro_bridge::shapes::{cookie, rounded, Radii, Spring, COLOR, FAST, SLOW};
 use gamepro_bridge::theme::Palette;
 use gamepro_bridge::update::{self, Phase, Release};
@@ -48,6 +50,7 @@ enum Panel {
     Light,
     Touch,
     Pad,
+    Drivers,
 }
 
 /// Левый верхний угол рисунка геймпада (520×318) в окне.
@@ -161,12 +164,16 @@ impl App {
         let dark = cfg.dark.unwrap_or(ctx.system_theme() != Some(Theme::Light));
         let pal = Palette::new(cfg.color, dark);
         let alive = Arc::new(());
+        #[cfg(not(feature = "demo"))]
+        shared.setup.refresh();
+        // Без USBip игры геймпад не увидят, поэтому сразу предлагаем установить.
+        let panel = (!shared.setup.items()[0].installed).then_some(Panel::Drivers);
         watch(ctx.clone(), shared.clone(), Arc::downgrade(&alive));
         #[allow(unused_mut)]
         let mut app = Self {
             shared,
             show_notes: false,
-            panel: None,
+            panel,
             choosing: false,
             choosing_lang: false,
             cfg,
@@ -206,6 +213,7 @@ impl App {
             Some("light") => Some(Panel::Light),
             Some("touch") => Some(Panel::Touch),
             Some("pad") => Some(Panel::Pad),
+            Some("drivers") => Some(Panel::Drivers),
             _ => None,
         };
         self.autostart = get("auto").as_deref() != Some("0");
@@ -241,15 +249,24 @@ impl App {
     }
 }
 
+/// Как часто смотреть, не поставили ли драйверы без нас.
+const DRIVERS_EVERY: Duration = Duration::from_secs(3);
+
 /// Перерисовывает окно, только когда на нём что-то изменилось: само по себе оно не тратит процессор.
 fn watch(ctx: Context, shared: Shared, alive: Weak<()>) {
     std::thread::spawn(move || {
-        let look = || (lock(&shared.engine).status(), shared.updater.phase());
+        let look = || (lock(&shared.engine).status(), shared.updater.phase(), shared.setup.items());
         let mut last = look();
+        #[cfg_attr(feature = "demo", allow(unused_mut))]
+        let mut checked = Instant::now();
         while alive.strong_count() > 0 {
             std::thread::sleep(Duration::from_millis(33));
+            if cfg!(not(feature = "demo")) && checked.elapsed() > DRIVERS_EVERY {
+                shared.setup.refresh();
+                checked = Instant::now();
+            }
             let new = look();
-            if (new.1 != last.1 || new.0.differs(&last.0)) && !window::minimized() {
+            if (new.1 != last.1 || new.2 != last.2 || new.0.differs(&last.0)) && !window::minimized() {
                 last = new;
                 ctx.request_repaint();
             }
@@ -299,6 +316,7 @@ impl eframe::App for App {
             Some(Panel::Light) => self.light_panel(ctx),
             Some(Panel::Touch) => self.touch_panel(ctx),
             Some(Panel::Pad) => self.pad_panel(ctx, &status),
+            Some(Panel::Drivers) => self.drivers_panel(ctx),
             None => {}
         }
         if let (true, Some(r)) = (self.show_notes, self.shared.updater.available()) {
@@ -452,8 +470,11 @@ impl App {
         let p = ui.painter().with_clip_rect(STAGE);
         w::blob(&p, pos2(308.0, 248.0), self.shapes.big.iter().copied(), turn, big);
 
+        let missing = !self.shared.setup.items()[0].installed;
         let message = st.error.clone().map(|e| (e, true)).or_else(|| self.note.clone().map(|n| (n, false)));
-        if let Some((text, bad)) = message {
+        if missing {
+            self.driver_strip(ui);
+        } else if let Some((text, bad)) = message {
             let (fill, ink) =
                 if bad { (c(pal.err_box), c(pal.on_err_box)) } else { (c(pal.sec_box), c(pal.on_sec_box)) };
             let g =
@@ -489,7 +510,12 @@ impl App {
             let g = ui.painter().layout_no_wrap(text.into(), bold(14.5), c(ink));
             let lead = if icon.is_some() { 38.0 } else { 16.0 };
             let rect = Rect::from_min_max(pos2(580.0 - g.size().x - lead - 16.0, 66.0), pos2(580.0, 102.0));
-            ui.painter().rect_filled(rect, 18.0, c(fill));
+            let about = WidgetInfo::labeled(WidgetType::Button, true, format!("{text}, {}", tr("Драйверы")));
+            let r = w::hit(ui, rect, "drivers", about, 18.0).on_hover_text(tr("Драйверы"));
+            if r.clicked() {
+                self.panel = Some(Panel::Drivers);
+            }
+            ui.painter().rect_filled(rect, 18.0, w::state(&mut self.motion, &r, c(fill), c(ink)));
             ui.painter().galley(pos2(rect.left() + lead, 84.0 - g.size().y / 2.0), g, c(ink));
             if let Some(i) = icon {
                 w::icon(ui.painter(), pos2(rect.left() + 21.0, 84.0), 18.0, 2.0, c(ink), i, 0.0);
@@ -758,6 +784,106 @@ impl App {
         }
     }
 
+    /// Вместо названия геймпада, пока нет USBip: что случилось и кнопка установки.
+    fn driver_strip(&mut self, ui: &Ui) {
+        let pal = self.pal;
+        let rect = Rect::from_min_max(pos2(28.0, 58.0), pos2(588.0, 110.0));
+        ui.painter().rect_filled(rect, 22.0, c(pal.err_box));
+        let label = tr("Установить");
+        let width = ui.painter().layout_no_wrap(label.into(), bold(14.5), Color32::WHITE).size().x + 40.0;
+        let button = Rect::from_min_max(rect.max - vec2(width + 8.0, 44.0), rect.max - vec2(8.0, 8.0));
+        let text = tr("Нужен драйвер USBip: без него игры не увидят геймпад.");
+        let ink = c(pal.on_err_box);
+        let g = ui.painter().layout(text.into(), bold(14.0), ink, button.left() - rect.left() - 36.0);
+        ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - g.size().y / 2.0), g, ink);
+        if w::pill(ui, &mut self.motion, button, label, c(pal.err), c(pal.on_err), 18.0, 18.0).clicked() {
+            self.panel = Some(Panel::Drivers);
+        }
+    }
+
+    /// Драйверы: что установлено и установка недостающего.
+    fn drivers_panel(&mut self, ctx: &Context) {
+        let open = self.dialog(ctx, tr("Драйверы"), vec2(576.0, 352.0), |me, ui, r| {
+            let items = me.shared.setup.items();
+            let busy = items.iter().any(Item::busy);
+            for (i, (part, item)) in Part::ALL.into_iter().zip(&items).enumerate() {
+                let top = r.top() + 74.0 + 104.0 * i as f32;
+                let card = Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), top + 96.0));
+                me.driver(ui, card, part, item, busy);
+            }
+            let text = tr("Установщики скачиваются со страниц авторов на GitHub и сверяются по контрольной сумме. Перед установкой Windows спросит разрешение.");
+            let dim = c(me.pal.dim);
+            let g = ui.painter().layout(text.into(), plain(13.8), dim, r.width());
+            ui.painter().galley(pos2(r.left(), r.top() + 288.0), g, dim);
+        });
+        if !open {
+            self.panel = None;
+        }
+    }
+
+    fn driver(&mut self, ui: &mut Ui, card: Rect, part: Part, item: &Item, busy: bool) {
+        let pal = self.pal;
+        let failed = matches!(item.step, Step::Failed(_));
+        let (fill, ink) = if failed { (pal.err_box, pal.on_err_box) } else { (pal.sec_box, pal.on_sec_box) };
+        let (fill, ink) = (c(fill), c(ink));
+        ui.painter().rect_filled(card, 24.0, fill);
+        if let Step::Downloading(percent) = item.step {
+            // Карточка заполняется по мере загрузки.
+            let k = self.motion.to(("download", part.name()), percent as f32 / 100.0, COLOR).clamp(0.0, 1.0);
+            let done = card.with_max_x(card.left() + card.width() * k);
+            ui.painter().with_clip_rect(done).rect_filled(card, 24.0, mix(fill, c(pal.pri), 0.3));
+        }
+
+        let text = match (&item.step, part) {
+            (Step::Downloading(p), _) => trf("Скачиваю: {}%", &[p]),
+            (Step::Installing, _) => tr("Устанавливаю. Если Windows спросит разрешение, нажмите «Да».").into(),
+            (Step::Done, _) => tr("Установлен. Перезагрузите компьютер, чтобы драйвер заработал.").into(),
+            (Step::Failed(e), _) => trf("Не установился: {}.", &[e]),
+            (Step::Idle, Part::Usbip) => tr("Создаёт виртуальный Xbox 360. Без него игры не увидят геймпад.").into(),
+            (Step::Idle, Part::HidHide) => {
+                tr("Прячет настоящий геймпад, чтобы игры не видели сразу два. Ставить не обязательно.").into()
+            }
+        };
+        let (label, ready) = match (item.installed, failed) {
+            (true, _) if part == Part::HidHide && item.step == Step::Idle => (tr("Настроить"), true),
+            (true, _) => (tr("Установлен"), false),
+            (_, true) => (tr("Повторить"), true),
+            _ => (tr("Установить"), true),
+        };
+        let width = ui.painter().layout_no_wrap(label.into(), bold(14.5), ink).size().x + 40.0;
+        let place = Rect::from_center_size(pos2(card.right() - 18.0 - width / 2.0, card.center().y), vec2(width, 40.0));
+        // Место под кнопку остаётся, чтобы текст не прыгал.
+        let room = place.left() - card.left() - 40.0;
+        let g = ui.painter().layout(text, plain(14.0), ink, room);
+        let top = card.center().y - (g.size().y + 24.0) / 2.0;
+        ui.painter().text(pos2(card.left() + 20.0, top + 9.0), Align2::LEFT_CENTER, part.name(), bold(16.0), ink);
+        ui.painter().galley(pos2(card.left() + 20.0, top + 24.0), g, ink);
+        if item.busy() {
+            return;
+        }
+        if !ready {
+            let at = pos2(place.left() + 8.0, place.center().y);
+            w::icon(ui.painter(), at, 20.0, 2.2, ink, Icon::Check, 0.0);
+            ui.painter().text(at + vec2(16.0, 0.0), Align2::LEFT_CENTER, label, bold(14.5), ink);
+            return;
+        }
+        let (fill, on) = if failed { (pal.err, pal.on_err) } else { (pal.pri, pal.on_pri) };
+        // Одинаковые надписи на двух карточках: номера кнопок нужны свои.
+        let clicked = ui.push_id(part.name(), |ui| {
+            // Пока ставится один драйвер, второй ждёт.
+            let k = if busy && !item.installed { 0.4 } else { 1.0 };
+            let (fill, on) = (c(fill).gamma_multiply(k), c(on).gamma_multiply(k));
+            w::pill(ui, &mut self.motion, place, label, fill, on, 20.0, 20.0).clicked()
+        });
+        if clicked.inner {
+            if !item.installed {
+                self.shared.setup.install_async(part, window::handle());
+            } else if let Some(exe) = hidhide::client() {
+                window::browse(&exe.to_string_lossy());
+            }
+        }
+    }
+
     fn touch_panel(&mut self, ctx: &Context) {
         let open = self.dialog(ctx, tr("Тачпад"), vec2(576.0, 416.0), |me, ui, r| {
             let pal = me.pal;
@@ -864,11 +990,22 @@ impl App {
         };
         // Надписи целиком стоят на одной из частей, даже когда заряд почти полный или почти пустой.
         let (left, right) = (cut - card.left(), card.right() - cut);
-        if right < 130.0 {
+        let long = |s: &str, f: FontId| p.layout_no_wrap(s.into(), f, ink).size().x;
+        let state = if st.state.charging { long(tr("заряжается"), plain(13.8)) } else { 0.0 };
+        let label_width = 26.0 + long(name, bold(14.5)).max(state);
+        if right < label_width + 22.0 {
             p.rect_filled(card, 44.0, box_fill);
             p.with_clip_rect(Rect::from_min_max(card.min, pos2(cut, card.bottom()))).rect_filled(card, 44.0, fill);
-            let t = percent(card.left() + 26.0, ink);
-            label(t.right() + 18.0, ink);
+            let t = percent(card.left() + 16.0, ink);
+            if t.right() + 12.0 + label_width + 4.0 < cut {
+                label(t.right() + 12.0, ink);
+            } else {
+                let (x, dy) = (cut + right / 2.0 - 4.0, if st.state.charging { 12.0 } else { 0.0 });
+                w::icon(p, pos2(x, mid - dy), 20.0, 2.0, box_ink, sign, 0.0);
+                if st.state.charging {
+                    p.text(pos2(x, mid + dy), Align2::CENTER_CENTER, tr("заряжается"), plain(13.8), box_ink);
+                }
+            }
         } else if left < 160.0 {
             p.rect_filled(card, 44.0, box_fill);
             p.with_clip_rect(Rect::from_min_max(card.min, pos2(cut, card.bottom()))).rect_filled(card, 44.0, fill);
@@ -884,7 +1021,7 @@ impl App {
             p.rect_filled(a, CornerRadius { nw: 44, sw: 44, ne: 12, se: 12 }, fill);
             p.rect_filled(z, CornerRadius { nw: 12, sw: 12, ne: 44, se: 44 }, box_fill);
             percent(a.left() + 26.0, ink);
-            label(z.left() + 16.0, box_ink);
+            label(z.left() + 12.0, box_ink);
         }
     }
 
