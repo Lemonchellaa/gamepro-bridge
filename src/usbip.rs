@@ -185,8 +185,8 @@ pub fn ret_unlink(seq: u32, status: i32) -> Vec<u8> {
 /// Описание устройства: [изготовитель, модель, версия], класс, число интерфейсов.
 pub fn device_info(ids: [u16; 3], class: [u8; 3], interfaces: u8) -> Vec<u8> {
     let mut d = vec![0u8; 256 + 32];
-    d[..11].copy_from_slice(b"/gamepro/1-");
-    d[11] = b'1';
+    let path = b"/stickmorph/1-1";
+    d[..path.len()].copy_from_slice(path);
     d[256..256 + BUS_ID.len()].copy_from_slice(BUS_ID.as_bytes());
     for v in [1u32, 1, 2] {
         d.extend(v.to_be_bytes()); // шина, устройство, full speed

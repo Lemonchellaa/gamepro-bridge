@@ -4,7 +4,7 @@ param([string]$Out = "screen.png")
 # Поверх остальных окон, чтобы в снимок не попало чужое; активным, иначе Windows убирает размытие.
 Add-Type -Namespace X -Name P -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);'
 [void][X.P]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 3)
-[void](New-Object -ComObject WScript.Shell).AppActivate("GamePro Bridge")
+[void](New-Object -ComObject WScript.Shell).AppActivate("Stickmorph")
 Start-Sleep -Milliseconds 900
 $i = New-Object Drawing.Bitmap $b.Width, $b.Height
 $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($r.L, $r.T, 0, 0, $i.Size); $i.Save($Out)

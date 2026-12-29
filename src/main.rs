@@ -9,16 +9,16 @@ mod widgets;
 mod window;
 
 use eframe::egui;
-use gamepro_bridge::lang::{tr, trf};
-use gamepro_bridge::log::{log, log_panics};
-use gamepro_bridge::run::lock;
-use gamepro_bridge::setup::Setup;
-use gamepro_bridge::update::{self, Updater};
-use gamepro_bridge::{config::Config, engine::Engine};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
+use stickmorph::lang::{tr, trf};
+use stickmorph::log::{log, log_panics};
+use stickmorph::run::lock;
+use stickmorph::setup::Setup;
+use stickmorph::update::{self, Updater};
+use stickmorph::{config::Config, engine::Engine};
 
-pub const TITLE: &str = "GamePro Bridge";
+pub const TITLE: &str = "Stickmorph";
 
 /// Общее для окна и значка в трее.
 #[derive(Clone)]
@@ -46,7 +46,7 @@ fn app() {
         return update::install_main(&args[1..]);
     }
     // Сборка для проверки отката неудачного обновления.
-    if option_env!("GPB_BREAK").is_some() {
+    if option_env!("STICKMORPH_BREAK").is_some() {
         std::process::exit(3);
     }
     let Some(show) = window::first_instance() else {
@@ -54,6 +54,8 @@ fn app() {
     };
     let has = |flag: &str| args.iter().any(|a| a == flag);
     log(&format!("запуск, версия {}", update::version()));
+
+    window::move_autostart();
 
     let cfg = Config::load(&Config::path());
     cfg.apply_lang();

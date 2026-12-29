@@ -2,22 +2,24 @@
 
 <a href="README.md">Русский</a> | <b>Українська</b> | <a href="README.en.md">English</a>
 
-# GamePro Bridge
+# Stickmorph
 
 Геймпад **GamePro GPS13B** як **Xbox 360** у будь-якій грі для Windows: з вібрацією, підсвічуванням і тачпадом-мишею.
 
-[![версія](https://img.shields.io/github/v/release/Lemonchellaa/gamepro-bridge?label=%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F&color=4D8DFF)](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest)
-[![завантажень](https://img.shields.io/github/downloads/Lemonchellaa/gamepro-bridge/total?label=%D0%B7%D0%B0%D0%B2%D0%B0%D0%BD%D1%82%D0%B0%D0%B6%D0%B5%D0%BD%D1%8C&color=4FB35A)](https://github.com/Lemonchellaa/gamepro-bridge/releases)
+[![версія](https://img.shields.io/github/v/release/Lemonchellaa/stickmorph?label=%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F&color=4D8DFF)](https://github.com/Lemonchellaa/stickmorph/releases/latest)
+[![завантажень](https://img.shields.io/github/downloads/Lemonchellaa/stickmorph/total?label=%D0%B7%D0%B0%D0%B2%D0%B0%D0%BD%D1%82%D0%B0%D0%B6%D0%B5%D0%BD%D1%8C&color=4FB35A)](https://github.com/Lemonchellaa/stickmorph/releases)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-22B8B0)
 ![Rust](https://img.shields.io/badge/Rust-2021-E09A2B)
 
-<a href="https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe"><b>Завантажити GameProBridge.exe</b></a>
+<a href="https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe"><b>Завантажити Stickmorph.exe</b></a>
 
 <img src="docs/images/uk/demo.webp" width="835" alt="Вікно програми змінює кольори слідом за підсвічуванням геймпада">
 
+<sub>До версії 0.9.0 програма називалася GamePro Bridge.</sub>
+
 </div>
 
-GPS13B підключається до комп’ютера як геймпад PlayStation 4, а багато ігор розуміють лише Xbox. GamePro Bridge створює віртуальний Xbox 360, передає на нього кнопки та стіки, а вібрацію з гри повертає на геймпад. Це легка заміна DS4Windows на Rust: один файл на 3,6 МБ, а в треї він займає менше 1 % одного ядра процесора.
+GPS13B підключається до комп’ютера як геймпад PlayStation 4, а багато ігор розуміють лише Xbox. Stickmorph створює віртуальний Xbox 360, передає на нього кнопки та стіки, а вібрацію з гри повертає на геймпад. Це легка заміна DS4Windows на Rust: один файл на 3,6 МБ, а в треї він займає менше 1 % одного ядра процесора.
 
 ## Можливості
 
@@ -36,7 +38,7 @@ GPS13B підключається до комп’ютера як геймпад
 
 ## Порівняння з DS4Windows
 
-| | GamePro Bridge 0.4.2 | DS4Windows Nexus v1 + VIIPER |
+| | Stickmorph 0.4.2 (тоді GamePro Bridge) | DS4Windows Nexus v1 + VIIPER |
 | --- | --- | --- |
 | Пам’ять у треї | **2,5 МБ** | 75 МБ |
 | Пам’ять з відкритим вікном | **45–53 МБ** | 73 МБ |
@@ -48,7 +50,7 @@ GPS13B підключається до комп’ютера як геймпад
 
 - Один комп’ютер з Windows 11, один GPS13B через Bluetooth, програми запускали по черзі. Скрипт вимірювання: [tools/ram.ps1](tools/ram.ps1).
 - Пам’ять наведено так, як її показує диспетчер завдань. Для DS4Windows додано два процеси: саму програму та VIIPER, який створює віртуальний геймпад.
-- GamePro Bridge у треї виміряно одразу після запуску в трей, DS4Windows після згортання вікна. Якщо вікно GamePro Bridge відкрити й закрити, виділеними залишаються близько 68 МБ, у DS4Windows у треї виділено 168 МБ.
+- Stickmorph у треї виміряно одразу після запуску в трей, DS4Windows після згортання вікна. Якщо вікно Stickmorph відкрити й закрити, виділеними залишаються близько 68 МБ, у DS4Windows у треї виділено 168 МБ.
 - Вимірювання короткі, по 8 секунд, на іншому комп’ютері цифри будуть іншими.
 - DS4Windows уміє більше: гіроскоп, макроси, профілі, кілька геймпадів.
 
@@ -157,7 +159,7 @@ GPS13B підключається до комп’ютера як геймпад
 
 ## Встановлення
 
-1. Завантажте [GameProBridge.exe](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe) у постійну теку, наприклад `C:\Games\GameProBridge`. Поруч з’являться налаштування `config.json` і журнал `bridge.log`.
+1. Завантажте [Stickmorph.exe](https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe) у постійну теку, наприклад `C:\Games\Stickmorph`. Поруч з’являться налаштування `config.json` і журнал `bridge.log`.
 2. Запустіть програму. Якщо драйвера USBip ще немає, вона запропонує його встановити: натисніть «Встановити» і дозвольте встановлення, коли запитає Windows. Цей драйвер створює віртуальний геймпад.
 3. За бажання встановіть там само HidHide: з ним ігри не побачать одразу два геймпади.
 4. Перезавантажте комп’ютер.
@@ -195,7 +197,7 @@ GPS13B підключається до комп’ютера як геймпад
 
 «На віртуальному» означає, що Windows бачила підроблений геймпад із такими самими звітами: кнопки, вібрація, підсвічування, тачпад і заряд пройшли перевірку, але справжній може поводитися інакше. У DualSense поки не працюють адаптивні курки, кнопка мікрофона та пелюстки Edge.
 
-Маєте такий геймпад? [Розкажіть, що працює](https://github.com/Lemonchellaa/gamepro-bridge/issues/new?template=gamepad-uk.yml): форму можна відкрити й із програми, натиснувши на назву геймпада.
+Маєте такий геймпад? [Розкажіть, що працює](https://github.com/Lemonchellaa/stickmorph/issues/new?template=gamepad-uk.yml): форму можна відкрити й із програми, натиснувши на назву геймпада.
 
 ## Запитання
 
@@ -238,6 +240,13 @@ GPS13B підключається до комп’ютера як геймпад
 <summary><b>Гра не бачить геймпад</b></summary>
 
 Натисніть на напис праворуч від назви геймпада й перевірте, що USBip встановлено. Після встановлення драйвера потрібне перезавантаження. Коли все готово, у вікні написано «Xbox 360». Причину помилки показано у вікні та записано в `bridge.log`.
+
+</details>
+
+<details>
+<summary><b>Чому файл називається GameProBridge.exe</b></summary>
+
+До версії 0.9.0 програма називалася GamePro Bridge. Якщо ви оновилися з такої версії, ім’я файлу залишилося попереднім, щоб не зламалися ваші ярлики. На роботу й оновлення це не впливає.
 
 </details>
 

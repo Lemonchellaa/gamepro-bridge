@@ -1,7 +1,7 @@
-# GamePro Bridge: план
+# Stickmorph: план
 
 **Goal:** GPS13B работает в играх как Xbox 360 с вибрацией.
-**Spec:** ../specs/2026-12-28-gamepro-bridge-design.md
+**Spec:** ../specs/2026-12-28-stickmorph-design.md
 **Tech Stack:** Rust 2021, windows-sys, eframe 0.31, tray-icon.
 
 | Файл | Ответственность |

@@ -1,12 +1,12 @@
 //! Рисование деталей Material 3 Expressive: фигуры, значки, пружины, ползунок, плитка.
 
 use eframe::egui::{self, *};
-use gamepro_bridge::light::hue_color;
-use gamepro_bridge::shapes::{self, Kind, Spring};
-use gamepro_bridge::theme::{Palette, Rgb};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::Arc;
+use stickmorph::light::hue_color;
+use stickmorph::shapes::{self, Kind, Spring};
+use stickmorph::theme::{Palette, Rgb};
 
 /// Точек в контуре каждой фигуры.
 pub const N: usize = 96;

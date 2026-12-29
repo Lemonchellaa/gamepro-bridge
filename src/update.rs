@@ -17,10 +17,12 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub const REPO: &str = "Lemonchellaa/gamepro-bridge";
-const ASSET: &str = "GameProBridge.exe";
+pub const REPO: &str = "Lemonchellaa/stickmorph";
+/// Имена файла в релизе. Второе — прежнее: по нему обновления находят версии до 0.9.0,
+/// поэтому выпуск прикладывает одну и ту же сборку под обоими именами.
+const ASSETS: [&str; 2] = ["Stickmorph.exe", "GameProBridge.exe"];
 /// Локальный релиз для проверки обновления, задаётся только при сборке.
-const TEST_RELEASE: Option<&str> = option_env!("GPB_RELEASE");
+const TEST_RELEASE: Option<&str> = option_env!("STICKMORPH_RELEASE");
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Сколько новая версия должна проработать, чтобы считаться исправной.
@@ -30,9 +32,9 @@ pub const INSTALL_ARG: &str = "--install";
 pub const UPDATED_ARG: &str = "--updated";
 pub const FAILED_ARG: &str = "--update-failed";
 
-/// Версию можно подменить при сборке (GPB_VERSION), чтобы проверить обновление на настоящем релизе.
+/// Версию можно подменить при сборке (STICKMORPH_VERSION), чтобы проверить обновление на настоящем релизе.
 pub fn version() -> &'static str {
-    option_env!("GPB_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    option_env!("STICKMORPH_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,6 +42,7 @@ pub struct Release {
     pub version: String,
     pub notes: String,
     tag: String,
+    asset: String,
     url: String,
     size: u64,
     sha256: String,
@@ -84,7 +87,7 @@ fn parse_release(json: &str) -> Result<Release> {
         assets: Vec<Asset>,
     }
     let r: Gh = serde_json::from_str(json).context(tr("непонятный ответ GitHub"))?;
-    let a = r.assets.into_iter().find(|a| a.name == ASSET).context(tr("в релизе нет программы"))?;
+    let a = ASSETS.iter().find_map(|n| r.assets.iter().find(|a| a.name == *n)).context(tr("в релизе нет программы"))?;
     // Без контрольной суммы не ставим: проверить скачанное было бы нечем.
     let sha256 =
         a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).context(tr("у релиза нет контрольной суммы"))?;
@@ -93,7 +96,8 @@ fn parse_release(json: &str) -> Result<Release> {
         notes: r.body.unwrap_or_default().replace("\r\n", "\n"),
         sha256: sha256.to_ascii_lowercase(),
         tag: r.tag_name,
-        url: a.browser_download_url,
+        asset: a.name.clone(),
+        url: a.browser_download_url.clone(),
         size: a.size,
     })
 }
@@ -155,7 +159,7 @@ fn download(r: &Release, to: &Path) -> Result<()> {
     let t = Duration::from_secs(600);
     either(
         || curl(&["-o", &dest, &r.url], t),
-        |exe| run(exe, &["release", "download", &r.tag, "-R", REPO, "-p", ASSET, "-O", &dest, "--clobber"], t),
+        |exe| run(exe, &["release", "download", &r.tag, "-R", REPO, "-p", &r.asset, "-O", &dest, "--clobber"], t),
     )?;
     verify(to, r).inspect_err(|_| {
         let _ = std::fs::remove_file(to);
@@ -414,7 +418,7 @@ mod tests {
         format!(
             r##"{{"tag_name":"v0.3.0","body":"# Новое\r\n- **Раз**","assets":[
             {{"name":"other.zip","browser_download_url":"x","size":1,"digest":null}},
-            {{"name":"GameProBridge.exe","browser_download_url":"https://e/x.exe","size":5,"digest":{digest}}}]}}"##
+            {{"name":"Stickmorph.exe","browser_download_url":"https://e/x.exe","size":5,"digest":{digest}}}]}}"##
         )
     }
 
@@ -438,6 +442,17 @@ mod tests {
     }
 
     #[test]
+    fn both_file_names_are_accepted() {
+        let new = json(r#""sha256:00""#);
+        assert_eq!(parse_release(&new).unwrap().asset, "Stickmorph.exe");
+        let old = new.replace("Stickmorph.exe", "GameProBridge.exe");
+        assert_eq!(parse_release(&old).unwrap().asset, "GameProBridge.exe");
+        let both = new.replace("other.zip", "GameProBridge.exe");
+        assert_eq!(parse_release(&both).unwrap().asset, "Stickmorph.exe");
+        assert!(parse_release(&new.replace("Stickmorph.exe", "x.exe")).is_err());
+    }
+
+    #[test]
     fn notes_follow_language() {
         let md = "# Русский\n- раз\n# English\n## New\n- one\n";
         assert_eq!(notes_in(md, Lang::En), "## New\n- one\n");
@@ -447,7 +462,7 @@ mod tests {
 
     #[test]
     fn verify_swap_and_rollback() {
-        let dir = std::env::temp_dir().join(format!("gpb-upd-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("stickmorph-upd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (exe, new) = (dir.join("a.exe"), dir.join("a.new.exe"));
         std::fs::write(&exe, "old").unwrap();

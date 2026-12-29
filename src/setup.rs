@@ -255,7 +255,7 @@ impl Setup {
 }
 
 fn temp(file: &str) -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join("GameProBridge");
+    let dir = std::env::temp_dir().join("Stickmorph");
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join(file))
 }
@@ -344,7 +344,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str, data: &[u8]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("gpb-setup-{}-{name}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("stickmorph-setup-{}-{name}", std::process::id()));
         std::fs::write(&path, data).unwrap();
         path
     }

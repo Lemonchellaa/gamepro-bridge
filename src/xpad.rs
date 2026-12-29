@@ -92,7 +92,7 @@ pub fn control(setup: [u8; 8]) -> Option<Vec<u8>> {
             (1, _) => DEVICE.to_vec(),
             (2, 0) => CONFIG.to_vec(),
             (3, 0) => vec![4, 3, 9, 4],
-            (3, 1) => string("GamePro Bridge"),
+            (3, 1) => string("Stickmorph"),
             (3, 2) => string("Controller"),
             (3, 3) => string("GPS13B01"),
             _ => return None,

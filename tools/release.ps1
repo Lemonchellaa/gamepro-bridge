@@ -6,11 +6,13 @@ Set-Location "$PSScriptRoot\.."
 $Notes = (Resolve-Path $Notes).Path
 $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 if (git status --porcelain) { throw 'Есть несохранённые изменения, сначала сделайте коммит.' }
-if ($env:GPB_VERSION -or $env:GPB_BREAK -or $env:GPB_RELEASE) { throw 'Заданы переменные проверочной сборки GPB_*.' }
+if ($env:STICKMORPH_VERSION -or $env:STICKMORPH_BREAK -or $env:STICKMORPH_RELEASE) { throw 'Заданы переменные проверочной сборки STICKMORPH_*.' }
 $ErrorActionPreference = 'Continue'   # cargo и git пишут ход работы в stderr
 cargo test --lib; if ($LASTEXITCODE) { throw 'Тесты не прошли.' }
 cargo build --release; if ($LASTEXITCODE) { throw 'Сборка не удалась.' }
 git push; if ($LASTEXITCODE) { throw 'Не удалось отправить код.' }
-gh release create "v$version" target\release\GameProBridge.exe --target (git rev-parse HEAD) --title "GamePro Bridge $version" --notes-file $Notes
+# Версии до 0.9.0 ищут файл под прежним именем: без него они не увидят обновлений.
+Copy-Item target\release\Stickmorph.exe target\release\GameProBridge.exe -Force
+gh release create "v$version" target\release\Stickmorph.exe target\release\GameProBridge.exe --target (git rev-parse HEAD) --title "Stickmorph $version" --notes-file $Notes
 if ($LASTEXITCODE) { throw 'Релиз не создан.' }
 "Выпущена версия $version"

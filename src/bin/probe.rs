@@ -4,17 +4,17 @@
 //! `probe caps` — какие отчёты объявляет геймпад, `probe touch` — касания тачпада.
 //! `probe battery` — как меняется заряд, который присылает геймпад.
 //! `probe mouse` — двигает курсор и возвращает обратно.
-//! `GPB_PAD` — часть пути геймпада, если их несколько: `vid_054c` по кабелю, `00001124` по Bluetooth.
+//! `STICKMORPH_PAD` — часть пути геймпада, если их несколько: `vid_054c` по кабелю, `00001124` по Bluetooth.
 //! `probe watch` — наблюдение за геймпадом во время игры, печатает только события.
-use gamepro_bridge::light::{Effect, Now};
-use gamepro_bridge::{config::Config, ds4::*, engine::Engine, hid, usbip::VirtualPad, xpad::XState};
 use std::time::{Duration, Instant};
+use stickmorph::light::{Effect, Now};
+use stickmorph::{config::Config, ds4::*, engine::Engine, hid, usbip::VirtualPad, xpad::XState};
 use windows_sys::Win32::UI::Input::XboxController::*;
 
 fn main() -> anyhow::Result<()> {
     let arg = std::env::args().nth(1).unwrap_or_default();
-    if let Ok(part) = std::env::var("GPB_PAD") {
-        *gamepro_bridge::run::lock(&hid::ONLY) = part;
+    if let Ok(part) = std::env::var("STICKMORPH_PAD") {
+        *stickmorph::run::lock(&hid::ONLY) = part;
     }
     match arg.as_str() {
         "xbox" => return xbox(),
@@ -357,7 +357,7 @@ fn touch(pad: &hid::Pad) -> anyhow::Result<()> {
 
 /// Сдвигает курсор на 60 точек и обратно: доходят ли действия мыши до Windows.
 fn mouse() -> anyhow::Result<()> {
-    use gamepro_bridge::touch::{send, Action::Move};
+    use stickmorph::touch::{send, Action::Move};
     use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
     let at = || unsafe {
         let mut p = POINT { x: 0, y: 0 };

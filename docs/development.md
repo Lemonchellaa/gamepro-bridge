@@ -31,7 +31,7 @@ cargo test --lib
 cargo test --lib -- --ignored genuine
 ```
 
-Готовый файл: `target/release/GameProBridge.exe`. Настройки `config.json` и журнал `bridge.log` лежат рядом с программой.
+Готовый файл: `target/release/Stickmorph.exe`. Настройки `config.json` и журнал `bridge.log` лежат рядом с программой.
 
 ## Диагностика
 
@@ -51,7 +51,7 @@ cargo test --lib -- --ignored genuine
 | `mouse` | двигает курсор и возвращает обратно |
 | `caps` | перечисляет отчёты геймпада |
 
-Если геймпадов несколько, выберите нужный переменной `GPB_PAD`: `vid_054c` по кабелю, `00001124` по Bluetooth.
+Если геймпадов несколько, выберите нужный переменной `STICKMORPH_PAD`: `vid_054c` по кабелю, `00001124` по Bluetooth.
 
 ### Без геймпада
 

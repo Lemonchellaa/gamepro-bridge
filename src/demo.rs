@@ -1,20 +1,20 @@
 //! Сборка `--features demo`: показывает окно в заданном состоянии без геймпада и сохраняет снимок.
-//! Состояние — в `GPB_DEMO`, например `battery=20 motors=200,0 press=Cross color=E09A2B dark=0 out=a.bmp`.
+//! Состояние — в `STICKMORPH_DEMO`, например `battery=20 motors=200,0 press=Cross color=E09A2B dark=0 out=a.bmp`.
 
 use crate::Shared;
-use gamepro_bridge::config::{Config, Target};
-use gamepro_bridge::ds4::{Btn, Finger, Link};
-use gamepro_bridge::engine::{Engine, Status};
-use gamepro_bridge::lang::{tr, Lang};
-use gamepro_bridge::light::Effect;
-use gamepro_bridge::model::{Model, PadInfo};
-use gamepro_bridge::setup::{Hiding, Item, Setup, Step};
-use gamepro_bridge::update::{Phase, Release, Updater};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use stickmorph::config::{Config, Target};
+use stickmorph::ds4::{Btn, Finger, Link};
+use stickmorph::engine::{Engine, Status};
+use stickmorph::lang::{tr, Lang};
+use stickmorph::light::Effect;
+use stickmorph::model::{Model, PadInfo};
+use stickmorph::setup::{Hiding, Item, Setup, Step};
+use stickmorph::update::{Phase, Release, Updater};
 
 pub fn get(key: &str) -> Option<String> {
-    let all = std::env::var("GPB_DEMO").unwrap_or_default();
+    let all = std::env::var("STICKMORPH_DEMO").unwrap_or_default();
     all.split_whitespace().find_map(|p| p.strip_prefix(key)?.strip_prefix('=').map(|v| v.replace('_', " ")))
 }
 
@@ -73,8 +73,8 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.9.0".into();
-    release.notes = include_str!("../docs/releases/0.8.0.md").into();
+    release.version = "0.10.0".into();
+    release.notes = include_str!("../docs/releases/0.9.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),

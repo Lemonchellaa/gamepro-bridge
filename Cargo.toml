@@ -1,17 +1,17 @@
 [package]
-name = "gamepro-bridge"
-version = "0.8.0"
+name = "stickmorph"
+version = "0.9.0"
 edition = "2021"
-description = "GamePro GPS13B как геймпад Xbox 360 с вибрацией"
+description = "Геймпад PlayStation как Xbox 360: вибрация, подсветка, тачпад-мышь"
 license = "MIT"
-default-run = "GameProBridge"
+default-run = "Stickmorph"
 
 [lib]
-name = "gamepro_bridge"
+name = "stickmorph"
 path = "src/lib.rs"
 
 [[bin]]
-name = "GameProBridge"
+name = "Stickmorph"
 path = "src/main.rs"
 
 [[bin]]

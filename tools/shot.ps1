@@ -1,4 +1,4 @@
-﻿# Снимок окна GamePro Bridge в файл, даже если окно перекрыто.
+﻿# Снимок окна Stickmorph в файл, даже если окно перекрыто.
 param([string]$Out = "shot.png")
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -14,7 +14,7 @@ public static class W {
 }
 '@
 [void][W]::SetProcessDPIAware()
-$h = [W]::FindWindowW("Window Class", "GamePro Bridge")
+$h = [W]::FindWindowW("Window Class", "Stickmorph")
 if ($h -eq [IntPtr]::Zero) { "окно не найдено"; exit 1 }
 $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
 $b = New-Object Drawing.Bitmap ($r.Rr - $r.L), ($r.B - $r.T)

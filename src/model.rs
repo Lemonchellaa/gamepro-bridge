@@ -79,7 +79,7 @@ impl PadInfo {
     /// Страница GitHub, где отчёт о геймпаде уже начат. Отправляет его сам человек.
     pub fn report_url(&self, shown: Model) -> String {
         let form = format!("gamepad-{}.yml", lang::pick(["ru", "uk", "en"]));
-        let details = format!("GamePro Bridge {}, {}", update::version(), self.details);
+        let details = format!("Stickmorph {}, {}", update::version(), self.details);
         format!(
             "https://github.com/{}/issues/new?template={form}&title={}&details={}",
             update::REPO,
@@ -172,7 +172,7 @@ mod tests {
         let info = PadInfo { model: Model::DualSense, details: "054c:0ce6 Usb, fw 0224".into() };
         let url = info.report_url(info.model);
         assert!(url.starts_with("https://github.com/") && url.is_ascii() && !url.contains(' '), "{url}");
-        assert!(url.contains("&title=DualSense&details=GamePro%20Bridge%20"), "{url}");
+        assert!(url.contains("&title=DualSense&details=Stickmorph%20"), "{url}");
     }
 
     #[test]

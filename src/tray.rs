@@ -1,11 +1,11 @@
 //! Значок в трее со своим потоком и очередью сообщений.
 
 use crate::{icon, window, Shared, TITLE};
-use gamepro_bridge::lang::{self, tr, trf};
-use gamepro_bridge::log::log;
-use gamepro_bridge::run::lock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use stickmorph::lang::{self, tr, trf};
+use stickmorph::log::log;
+use stickmorph::run::lock;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;

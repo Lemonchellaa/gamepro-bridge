@@ -3,20 +3,20 @@
 use crate::widgets::{self as w, bold, c, mix, plain, wide, Icon, Motion, N};
 use crate::{tray, window, Shared};
 use eframe::egui::*;
-use gamepro_bridge::config::{default_target, Config, Target};
-use gamepro_bridge::ds4::{Btn, Link};
-use gamepro_bridge::engine::{Motor, Status};
-use gamepro_bridge::hidhide;
-use gamepro_bridge::lang::{self, tr, trf, Lang};
-use gamepro_bridge::light::{clock, hue_color, hue_of, Effect, Now};
-use gamepro_bridge::model::Model;
-use gamepro_bridge::run::lock;
-use gamepro_bridge::setup::{Hiding, Item, Part, Step};
-use gamepro_bridge::shapes::{cookie, rounded, Radii, Spring, COLOR, FAST, SLOW};
-use gamepro_bridge::theme::Palette;
-use gamepro_bridge::update::{self, Phase, Release};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+use stickmorph::config::{default_target, Config, Target};
+use stickmorph::ds4::{Btn, Link};
+use stickmorph::engine::{Motor, Status};
+use stickmorph::hidhide;
+use stickmorph::lang::{self, tr, trf, Lang};
+use stickmorph::light::{clock, hue_color, hue_of, Effect, Now};
+use stickmorph::model::Model;
+use stickmorph::run::lock;
+use stickmorph::setup::{Hiding, Item, Part, Step};
+use stickmorph::shapes::{cookie, rounded, Radii, Spring, COLOR, FAST, SLOW};
+use stickmorph::theme::Palette;
+use stickmorph::update::{self, Phase, Release};
 
 /// Размер окна в единицах макета и масштаб макета на экране.
 pub const SIZE: Vec2 = vec2(960.0, 600.0);

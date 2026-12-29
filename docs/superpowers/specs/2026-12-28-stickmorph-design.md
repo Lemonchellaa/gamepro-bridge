@@ -1,4 +1,4 @@
-# GamePro Bridge: дизайн
+# Stickmorph: дизайн
 
 **Зачем:** аналог DS4Windows на Rust для геймпада GamePro GPS13B: игры видят Xbox 360, вибрация из игр доходит до геймпада.
 

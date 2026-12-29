@@ -2,16 +2,16 @@
 //! `fakepad dualsense | old | edge | ds4 | copy` — Windows видит геймпад, программа читает его кнопки,
 //! создаёт Xbox 360, а вибрация и цвет возвращаются на подделку.
 //! `old` — DualSense со старой прошивкой, `copy` — копия DualShock 4 с придуманным адресом.
-use gamepro_bridge::ds4::{Btn, Link};
-use gamepro_bridge::engine::{Engine, Status};
-use gamepro_bridge::model::Model;
-use gamepro_bridge::usbip::*;
-use gamepro_bridge::{config::Config, run::lock};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use stickmorph::ds4::{Btn, Link};
+use stickmorph::engine::{Engine, Status};
+use stickmorph::model::Model;
+use stickmorph::usbip::*;
+use stickmorph::{config::Config, run::lock};
 use windows_sys::Win32::UI::Input::XboxController::*;
 
 #[derive(Clone, Copy)]
@@ -243,8 +243,8 @@ fn soon(mut ok: impl FnMut() -> bool) -> Option<u128> {
 
 /// Скрытие от игр: включает его в настройках движка, проверяет чужой программой и возвращает как было.
 fn hiding(engine: &mut Engine, check: &mut impl FnMut(&str, bool)) -> anyhow::Result<()> {
-    use gamepro_bridge::setup::{Hiding, Setup};
-    use gamepro_bridge::{hid, hidhide};
+    use stickmorph::setup::{Hiding, Setup};
+    use stickmorph::{hid, hidhide};
     let device = hid::connected();
     println!("{device:?}");
     let path = format!(r"\\?\{}#{{4d1e55b2-f16f-11cf-88cb-001111000030}}", device[0].replace('\\', "#"));
@@ -302,7 +302,7 @@ fn main() -> anyhow::Result<()> {
     });
     attach_port(port)?;
     // Настоящий геймпад по Bluetooth не трогаем: у него путь записан иначе.
-    *lock(&gamepro_bridge::hid::ONLY) = format!("vid_054c&pid_{:04x}", kind.pid);
+    *lock(&stickmorph::hid::ONLY) = format!("vid_054c&pid_{:04x}", kind.pid);
 
     let before = [0, 1, 2, 3].map(|i| xinput(i).is_some());
     // Мышь выключена: подделка не должна двигать курсор.

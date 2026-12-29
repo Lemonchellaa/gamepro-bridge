@@ -2,22 +2,24 @@
 
 <a href="README.md">Русский</a> | <a href="README.uk.md">Українська</a> | <b>English</b>
 
-# GamePro Bridge
+# Stickmorph
 
 Use your **GamePro GPS13B** gamepad as an **Xbox 360** controller in any Windows game, with rumble, lighting and a touchpad mouse.
 
-[![version](https://img.shields.io/github/v/release/Lemonchellaa/gamepro-bridge?label=version&color=4D8DFF)](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest)
-[![downloads](https://img.shields.io/github/downloads/Lemonchellaa/gamepro-bridge/total?label=downloads&color=4FB35A)](https://github.com/Lemonchellaa/gamepro-bridge/releases)
+[![version](https://img.shields.io/github/v/release/Lemonchellaa/stickmorph?label=version&color=4D8DFF)](https://github.com/Lemonchellaa/stickmorph/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/Lemonchellaa/stickmorph/total?label=downloads&color=4FB35A)](https://github.com/Lemonchellaa/stickmorph/releases)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-22B8B0)
 ![Rust](https://img.shields.io/badge/Rust-2021-E09A2B)
 
-<a href="https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe"><b>Download GameProBridge.exe</b></a>
+<a href="https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe"><b>Download Stickmorph.exe</b></a>
 
 <img src="docs/images/en/demo.webp" width="835" alt="The app window changes colors along with the gamepad light">
 
+<sub>Before version 0.9.0 the app was called GamePro Bridge.</sub>
+
 </div>
 
-The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only understand Xbox controllers. GamePro Bridge creates a virtual Xbox 360 controller, passes buttons and sticks to it, and sends rumble from the game back to the gamepad. It is a lightweight DS4Windows alternative written in Rust: a single 3.6 MB file that uses less than 1% of one CPU core in the tray.
+The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only understand Xbox controllers. Stickmorph creates a virtual Xbox 360 controller, passes buttons and sticks to it, and sends rumble from the game back to the gamepad. It is a lightweight DS4Windows alternative written in Rust: a single 3.6 MB file that uses less than 1% of one CPU core in the tray.
 
 ## Features
 
@@ -36,7 +38,7 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 
 ## Comparison with DS4Windows
 
-| | GamePro Bridge 0.4.2 | DS4Windows Nexus v1 + VIIPER |
+| | Stickmorph 0.4.2 (GamePro Bridge at the time) | DS4Windows Nexus v1 + VIIPER |
 | --- | --- | --- |
 | Memory in the tray | **2.5 MB** | 75 MB |
 | Memory with the window open | **45–53 MB** | 73 MB |
@@ -48,7 +50,7 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 
 - One Windows 11 PC and one GPS13B over Bluetooth, with the apps run one at a time. Measuring script: [tools/ram.ps1](tools/ram.ps1).
 - Memory is shown as Task Manager reports it. The DS4Windows figure adds up two processes: the app itself and VIIPER, which creates the virtual controller.
-- GamePro Bridge was measured in the tray right after starting there, DS4Windows after minimizing its window. Once you open and close the GamePro Bridge window, about 68 MB stays committed, compared with 168 MB for DS4Windows in the tray.
+- Stickmorph was measured in the tray right after starting there, DS4Windows after minimizing its window. Once you open and close the Stickmorph window, about 68 MB stays committed, compared with 168 MB for DS4Windows in the tray.
 - Each measurement lasted only 8 seconds, and results will differ on other PCs.
 - DS4Windows does more: gyro, macros, profiles and multiple gamepads.
 
@@ -157,7 +159,7 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 
 ## Installation
 
-1. Download [GameProBridge.exe](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe) to a permanent folder such as `C:\Games\GameProBridge`. Settings (`config.json`) and the log (`bridge.log`) are stored next to it.
+1. Download [Stickmorph.exe](https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe) to a permanent folder such as `C:\Games\Stickmorph`. Settings (`config.json`) and the log (`bridge.log`) are stored next to it.
 2. Run the app. If the USBip driver is missing, the app offers to install it: click “Install” and allow it when Windows asks. This driver creates the virtual controller.
 3. Optionally install HidHide in the same place: with it, games will not see two gamepads at once.
 4. Restart the computer.
@@ -195,7 +197,7 @@ To open the driver list at any time, click “Xbox 360” at the top of the wind
 
 “Virtual gamepad only” means that Windows saw a fake gamepad sending the same reports. Buttons, rumble, light bar, touchpad and battery passed, but a real one may behave differently. On the DualSense, adaptive triggers, the microphone button and the Edge paddles do not work yet.
 
-Do you have one of these? [Tell us what works](https://github.com/Lemonchellaa/gamepro-bridge/issues/new?template=gamepad-en.yml). You can also open the form from the app by clicking the gamepad name.
+Do you have one of these? [Tell us what works](https://github.com/Lemonchellaa/stickmorph/issues/new?template=gamepad-en.yml). You can also open the form from the app by clicking the gamepad name.
 
 ## FAQ
 
@@ -238,6 +240,13 @@ Steam or a game recolors it when it sees the real gamepad. The app restores your
 <summary><b>The game does not see the gamepad</b></summary>
 
 Click the label to the right of the gamepad name and check that USBip is installed. A restart is needed after installing the driver. When everything is ready, the window says “Xbox 360”. The reason for an error is shown in the window and written to `bridge.log`.
+
+</details>
+
+<details>
+<summary><b>Why is my file called GameProBridge.exe</b></summary>
+
+Before version 0.9.0 the app was called GamePro Bridge. If you updated from such a version, the file keeps its old name so that your shortcuts do not break. This does not affect the app or its updates.
 
 </details>
 

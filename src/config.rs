@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn config_roundtrip_and_corruption() {
-        let dir = std::env::temp_dir().join(format!("gpb-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("stickmorph-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
         let mut c = Config { deadzone: 12, ..Default::default() };
