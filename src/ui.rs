@@ -11,7 +11,7 @@ use gamepro_bridge::lang::{self, tr, trf, Lang};
 use gamepro_bridge::light::{clock, hue_color, hue_of, Effect, Now};
 use gamepro_bridge::model::Model;
 use gamepro_bridge::run::lock;
-use gamepro_bridge::setup::{Item, Part, Step};
+use gamepro_bridge::setup::{Hiding, Item, Part, Step};
 use gamepro_bridge::shapes::{cookie, rounded, Radii, Spring, COLOR, FAST, SLOW};
 use gamepro_bridge::theme::Palette;
 use gamepro_bridge::update::{self, Phase, Release};
@@ -122,6 +122,10 @@ pub struct App {
     /// Открыто окошко «Что нового».
     show_notes: bool,
     panel: Option<Panel>,
+    /// Для какого подключения и когда узнавали, скрыт ли геймпад; `None` — окошко драйверов закрыто.
+    hiding_for: Option<(Option<Link>, Instant)>,
+    /// Включают скрытие: запомнить это в настройках, когда получится.
+    hiding_wanted: bool,
     /// Открыт выбор кнопки Xbox.
     choosing: bool,
     /// Открыт выбор языка.
@@ -174,6 +178,8 @@ impl App {
             shared,
             show_notes: false,
             panel,
+            hiding_for: None,
+            hiding_wanted: false,
             choosing: false,
             choosing_lang: false,
             cfg,
@@ -255,7 +261,8 @@ const DRIVERS_EVERY: Duration = Duration::from_secs(3);
 /// Перерисовывает окно, только когда на нём что-то изменилось: само по себе оно не тратит процессор.
 fn watch(ctx: Context, shared: Shared, alive: Weak<()>) {
     std::thread::spawn(move || {
-        let look = || (lock(&shared.engine).status(), shared.updater.phase(), shared.setup.items());
+        let look =
+            || (lock(&shared.engine).status(), shared.updater.phase(), (shared.setup.items(), shared.setup.hiding()));
         let mut last = look();
         #[cfg_attr(feature = "demo", allow(unused_mut))]
         let mut checked = Instant::now();
@@ -316,8 +323,17 @@ impl eframe::App for App {
             Some(Panel::Light) => self.light_panel(ctx),
             Some(Panel::Touch) => self.touch_panel(ctx),
             Some(Panel::Pad) => self.pad_panel(ctx, &status),
-            Some(Panel::Drivers) => self.drivers_panel(ctx),
+            Some(Panel::Drivers) => self.drivers_panel(ctx, &status),
             None => {}
+        }
+        if self.hiding_wanted {
+            match self.shared.setup.hiding() {
+                Hiding::Busy(_) => {}
+                h => {
+                    self.hiding_wanted = false;
+                    self.cfg.hide_pad = matches!(h, Hiding::Known { on: true, .. });
+                }
+            }
         }
         if let (true, Some(r)) = (self.show_notes, self.shared.updater.available()) {
             self.notes_window(ctx, &r);
@@ -802,9 +818,25 @@ impl App {
     }
 
     /// Драйверы: что установлено и установка недостающего.
-    fn drivers_panel(&mut self, ctx: &Context) {
-        let open = self.dialog(ctx, tr("Драйверы"), vec2(576.0, 352.0), |me, ui, r| {
-            let items = me.shared.setup.items();
+    fn drivers_panel(&mut self, ctx: &Context, st: &Status) {
+        let items = self.shared.setup.items();
+        // Сразу после установки HidHide ещё не работает, нужна перезагрузка.
+        let ready = items[1].installed && items[1].step == Step::Idle;
+        // Геймпад только подключился, и программа ещё прячет его: спросим снова.
+        let late = st.link.is_some()
+            && self.cfg.hide_pad
+            && matches!(self.shared.setup.hiding(), Hiding::Known { on: false, .. });
+        if late {
+            ctx.request_repaint_after(DRIVERS_EVERY);
+        }
+        let stale = |(link, at): (Option<Link>, Instant)| link != st.link || late && at.elapsed() >= DRIVERS_EVERY;
+        if ready && self.hiding_for.is_none_or(stale) {
+            self.hiding_for = Some((st.link, Instant::now()));
+            #[cfg(not(feature = "demo"))]
+            self.shared.setup.look_at_hiding();
+        }
+        let size = vec2(576.0, if ready { 432.0 } else { 352.0 });
+        let open = self.dialog(ctx, tr("Драйверы"), size, |me, ui, r| {
             let busy = items.iter().any(Item::busy);
             for (i, (part, item)) in Part::ALL.into_iter().zip(&items).enumerate() {
                 let top = r.top() + 74.0 + 104.0 * i as f32;
@@ -814,10 +846,50 @@ impl App {
             let text = tr("Установщики скачиваются со страниц авторов на GitHub и сверяются по контрольной сумме. Перед установкой Windows спросит разрешение.");
             let dim = c(me.pal.dim);
             let g = ui.painter().layout(text.into(), plain(13.8), dim, r.width());
-            ui.painter().galley(pos2(r.left(), r.top() + 288.0), g, dim);
+            ui.painter().galley(pos2(r.left(), r.bottom() - 64.0), g, dim);
+            if ready {
+                let top = r.top() + 282.0;
+                let rect = Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), top + 72.0));
+                me.hiding(ui, rect, st.link.is_some());
+            }
         });
         if !open {
             self.panel = None;
+            self.hiding_for = None;
+        }
+    }
+
+    /// Переключатель «Скрывать настоящий геймпад».
+    fn hiding(&mut self, ui: &Ui, rect: Rect, connected: bool) {
+        let pal = self.pal;
+        let state = self.shared.setup.hiding();
+        let (mut on, about) = match &state {
+            Hiding::Unknown => (self.cfg.hide_pad, tr("Проверяю…").to_string()),
+            Hiding::Busy(on) => (*on, tr("Меняю настройку HidHide…").into()),
+            Hiding::Failed(e) => (false, trf("Не вышло: {}", &[e])),
+            Hiding::Known { on, fresh } => {
+                // Без геймпада прятать нечего, но при подключении он будет скрыт.
+                let on = *on || self.cfg.hide_pad && !connected;
+                let text = match (on, fresh) {
+                    (true, true) => tr("Готово. Если игра уже открыта, перезапустите её."),
+                    (true, false) => tr("Игры видят только Xbox 360. Без программы геймпад им не виден."),
+                    (false, true) => tr("Готово. Геймпад снова виден всем программам."),
+                    (false, false) => tr("Сейчас игры могут видеть сразу два геймпада."),
+                };
+                (on, text.into())
+            }
+        };
+        let name = tr("Скрывать настоящий геймпад от игр");
+        if !w::tile(ui, &mut self.motion, &pal, rect, Icon::Hidden, name, &about, &mut on)
+            || matches!(state, Hiding::Unknown | Hiding::Busy(_))
+        {
+            return;
+        }
+        self.shared.setup.set_hiding(on);
+        self.hiding_wanted = on;
+        if !on {
+            // Сразу, иначе движок спрячет геймпад снова.
+            self.cfg.hide_pad = false;
         }
     }
 
@@ -1095,7 +1167,8 @@ impl App {
         }
         if w::pill(ui, m, b, tr("Сбросить всё"), c(pal.sec_box), c(pal.on_sec_box), 32.0, 32.0).clicked() {
             let (dark, lang, model) = (self.cfg.dark, self.cfg.lang, self.cfg.model);
-            self.cfg = Config { dark, lang, model, ..Config::default() };
+            let hide_pad = self.cfg.hide_pad;
+            self.cfg = Config { dark, lang, model, hide_pad, ..Config::default() };
             self.turns += 1;
         }
     }

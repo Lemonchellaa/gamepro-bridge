@@ -1,6 +1,7 @@
 //! Доступ к геймпаду через Win32 HID.
 
 use crate::ds4::Link;
+use crate::hidhide::is_pad;
 use crate::model::{Model, PadInfo, Protocol, PIDS, SONY};
 use crate::run::lock;
 use std::io;
@@ -80,6 +81,17 @@ fn candidate_paths() -> Vec<String> {
         SetupDiDestroyDeviceInfoList(set);
     }
     out
+}
+
+/// Имя устройства в Windows по пути к нему: `\\?\hid#a#b#{вид}` → `HID\a\b`.
+fn instance(path: &str) -> Option<String> {
+    let (body, _) = path.strip_prefix(r"\\?\")?.rsplit_once("#{")?;
+    Some(body.replace('#', "\\"))
+}
+
+/// Имена всех подключённых геймпадов: один и тот же может быть виден и по Bluetooth, и по кабелю.
+pub fn connected() -> Vec<String> {
+    candidate_paths().iter().filter_map(|p| instance(p)).filter(|d| is_pad(d)).collect()
 }
 
 /// `Ok(None)` — геймпада нет; `PermissionDenied` — его закрыл HidHide.
@@ -293,5 +305,20 @@ impl Pad {
             b[0] = id;
             (unsafe { HidD_GetFeature(self.file.0, b.as_mut_ptr() as _, n as u32) } != 0).then_some(b)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_names_match_hidhide() {
+        let bt = r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&30775e95&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        let want = r"HID\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&09cc\8&30775e95&0&0000";
+        assert!(instance(bt).unwrap().eq_ignore_ascii_case(want));
+        let usb = r"\\?\hid#vid_054c&pid_09cc&mi_03#8&22a46cbf&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        assert!(instance(usb).unwrap().eq_ignore_ascii_case(r"HID\VID_054C&PID_09CC&MI_03\8&22a46cbf&0&0000"));
+        assert_eq!(instance("мусор"), None);
     }
 }

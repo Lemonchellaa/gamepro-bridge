@@ -25,6 +25,7 @@ const RUMBLE_TIMEOUT: Duration = Duration::from_secs(10);
 const STALE: Duration = Duration::from_millis(500);
 /// Как часто повторять запуск HidHideCLI и подключение USBip после неудачи.
 const RETRY: Duration = Duration::from_secs(10);
+const HIDE_RETRY: Duration = Duration::from_secs(30);
 /// Смена цвета не чаще 25 раз в секунду: Bluetooth нужен кнопкам.
 const LIGHT_STEP: Duration = Duration::from_millis(40);
 /// Вибрация уходит почти сразу, но не чаще этого.
@@ -216,6 +217,33 @@ impl Shared {
         ok
     }
 
+    /// Прячет от игр геймпады, которых не было в прошлый раз: например, к Bluetooth добавился кабель.
+    /// При неудаче (HidHide занят своим окном) пробует снова через `HIDE_RETRY`.
+    fn hide_new(&self, known: &mut Vec<String>, failed: &mut Option<Instant>) {
+        if !lock(&self.cfg).hide_pad {
+            known.clear();
+            *failed = None;
+            return;
+        }
+        let now = hid::connected();
+        if now == *known || failed.is_some_and(|t| t.elapsed() < HIDE_RETRY) {
+            return;
+        }
+        match hidhide::hide(&now) {
+            Ok(()) => {
+                log(&format!("скрыто от игр геймпадов: {}", now.len()));
+                *known = now;
+                *failed = None;
+            }
+            Err(e) => {
+                if failed.is_none() {
+                    log(&format!("геймпад не скрыт: {e:#}"));
+                }
+                *failed = Some(Instant::now());
+            }
+        }
+    }
+
     fn session(self: &Arc<Self>, pad: Arc<hid::Pad>) {
         boost_thread();
         pad.enable_full_reports();
@@ -230,10 +258,14 @@ impl Shared {
             {
                 // Отдельный поток: подключение через USBip не должно задерживать чтение.
                 let me = self.clone();
-                std::thread::spawn(move || loop {
-                    let pause = if me.ensure_virtual() { Duration::from_secs(2) } else { RETRY };
-                    if gone.recv_timeout(pause) != Err(mpsc::RecvTimeoutError::Timeout) {
-                        break;
+                std::thread::spawn(move || {
+                    let (mut hidden, mut failed) = (Vec::new(), None);
+                    loop {
+                        let pause = if me.ensure_virtual() { Duration::from_secs(2) } else { RETRY };
+                        me.hide_new(&mut hidden, &mut failed);
+                        if gone.recv_timeout(pause) != Err(mpsc::RecvTimeoutError::Timeout) {
+                            break;
+                        }
                     }
                 })
             },

@@ -31,6 +31,7 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 - **Window.** Material 3 Expressive with light and dark themes. Its colors follow the gamepad light.
 - **Languages.** English, Ukrainian and Russian, switched with the globe icon.
 - **Drivers.** What you need is installed with a button right in the window, no need to look for installers.
+- **One gamepad in games.** A single switch hides the real one, so games see only the Xbox 360.
 - **Updates.** The app finds new versions by itself, installs them only when you agree, and restores the previous one if the new one fails to start.
 
 ## Comparison with DS4Windows
@@ -144,6 +145,13 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 **Drivers**<br>The app downloads and installs what is missing.
 
 </td>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/hide.png" alt="Hiding the gamepad">
+
+**One gamepad in games**<br>A single switch hides the real one from games.
+
+</td>
 </tr>
 </table>
 
@@ -151,10 +159,13 @@ The GPS13B connects to a PC as a PlayStation 4 gamepad, but many games only unde
 
 1. Download [GameProBridge.exe](https://github.com/Lemonchellaa/gamepro-bridge/releases/latest/download/GameProBridge.exe) to a permanent folder such as `C:\Games\GameProBridge`. Settings (`config.json`) and the log (`bridge.log`) are stored next to it.
 2. Run the app. If the USBip driver is missing, the app offers to install it: click “Install” and allow it when Windows asks. This driver creates the virtual controller.
-3. Optionally install HidHide in the same place. Then click “Customize” and hide the real gamepad so that games do not see two controllers. The app adds itself to the allowed list.
+3. Optionally install HidHide in the same place: with it, games will not see two gamepads at once.
 4. Restart the computer.
 5. Pair the gamepad over Bluetooth: hold **Share + Home** until it starts blinking, then choose “Wireless Controller” in Windows settings.
 6. Open the app. Once the window says “Xbox 360”, you are ready to play.
+7. If you installed HidHide, click “Xbox 360” and turn on “Hide the real gamepad from games”.
+
+While the gamepad is hidden, games cannot see it without the app. Turn the switch off if you want to play without the app or remove it.
 
 To open the driver list at any time, click “Xbox 360” at the top of the window. The app installs tested versions from the authors' pages, [usbip-win2](https://github.com/vadimgrn/usbip-win2) and [HidHide](https://github.com/nefarius/HidHide), and starts an installer only if its checksum matches. It never changes drivers that are already installed. You can also install them by hand.
 
@@ -219,7 +230,7 @@ See [Supported gamepads](#supported-gamepads). Gamepads with an Xbox (XInput) mo
 <details>
 <summary><b>The light changes color for a couple of seconds</b></summary>
 
-Steam or a game recolors it when it sees the real gamepad. The app restores your color within 3 seconds. To prevent this completely, hide the gamepad in HidHide.
+Steam or a game recolors it when it sees the real gamepad. The app restores your color within 3 seconds. To prevent this completely, install HidHide and turn on “Hide the real gamepad from games” in the driver list.
 
 </details>
 

@@ -125,6 +125,7 @@ pub enum Icon {
     Mouse,
     Tap,
     Globe,
+    Hidden,
 }
 
 /// Значок на сетке 24×24.
@@ -210,6 +211,15 @@ pub fn icon(p: &Painter, at: Pos2, size: f32, width: f32, color: Color32, which:
                     .map(|&(x, y)| (12.0 + (x - 12.0) * 0.45, y))
                     .collect::<Vec<_>>(),
             );
+        }
+        Icon::Hidden => {
+            // Перечёркнутый глаз.
+            let mut v = arc(12.0, 18.0, 11.0, 215.0, 325.0);
+            v.extend(arc(12.0, 5.5, 11.0, 35.0, 145.0));
+            v.push(v[0]);
+            line(&v);
+            line(&arc(12.0, 11.8, 2.6, 0.0, 360.0));
+            line(&[(4.5, 3.5), (19.5, 20.0)]);
         }
         Icon::Tray => {
             line(&[(12.0, 3.0), (12.0, 13.0)]);
@@ -299,8 +309,14 @@ pub fn tile(
     p.rect_filled(rect, corner, fill);
     icon(p, pos2(rect.left() + 28.0, rect.center().y), 24.0, 2.0, ink, which, 0.0);
     let x = rect.left() + 52.0;
-    p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, name, bold(14.5), ink);
-    p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, about, plain(13.8), ink);
+    // Короткая подпись — одна строка, длинная (ошибка) переносится, но не вылезает за край.
+    let mut job = egui::text::LayoutJob::simple(about.into(), plain(13.8), ink, rect.right() - 12.0 - x);
+    job.wrap.max_rows = 2;
+    let about = ui.fonts(|f| f.layout_job(job));
+    let up = if about.rows.len() > 1 { 8.0 } else { 0.0 };
+    p.text(pos2(x, rect.center().y - 9.0 - up), Align2::LEFT_CENTER, name, bold(14.5), ink);
+    let top = rect.center().y + 10.0 - up - about.rows[0].rect.height() / 2.0;
+    p.galley(pos2(x, top), about, ink);
     r.clicked()
 }
 

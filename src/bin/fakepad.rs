@@ -241,6 +241,41 @@ fn soon(mut ok: impl FnMut() -> bool) -> Option<u128> {
     None
 }
 
+/// Скрытие от игр: включает его в настройках движка, проверяет чужой программой и возвращает как было.
+fn hiding(engine: &mut Engine, check: &mut impl FnMut(&str, bool)) -> anyhow::Result<()> {
+    use gamepro_bridge::setup::{Hiding, Setup};
+    use gamepro_bridge::{hid, hidhide};
+    let device = hid::connected();
+    println!("{device:?}");
+    let path = format!(r"\\?\{}#{{4d1e55b2-f16f-11cf-88cb-001111000030}}", device[0].replace('\\', "#"));
+    // PowerShell нет в списке разрешённых, для него всё как для игры.
+    let code = "$t='[DllImport(\"kernel32.dll\",CharSet=CharSet.Unicode,SetLastError=true)] public static extern IntPtr CreateFileW(string p,uint a,uint s,IntPtr x,uint c,uint f,IntPtr h);';\
+        $k=Add-Type -Name K -Namespace N -MemberDefinition $t -PassThru;\
+        [long]$k::CreateFileW($env:PAD,3221225472,3,0,3,0,0) -ne -1";
+    let opens = || {
+        let mut shell = std::process::Command::new("powershell");
+        shell.args(["-NoProfile", "-Command", code]).env("PAD", &path);
+        shell.output().map(|o| String::from_utf8_lossy(&o.stdout).trim() == "True").unwrap_or(false)
+    };
+    check("до скрытия чужая программа открывает геймпад", opens());
+    engine.set_config(&Config { hide_pad: true, touch_mouse: false, ..Default::default() });
+    let hidden = wait("скрытие", || hidhide::hides(&device).ok().filter(|h| *h));
+    check("движок скрыл геймпад", hidden.is_ok());
+    check("чужая программа его не открывает", !opens());
+    check("нашей программе он доступен", hid::find().is_ok_and(|p| p.is_some()));
+    engine.set_config(&Config { touch_mouse: false, ..Default::default() });
+    hidhide::show()?;
+    check("после возврата открывает снова", opens());
+    let switch = std::sync::Arc::new(Setup::default());
+    for on in [true, false] {
+        switch.set_hiding(on);
+        let done =
+            wait("переключатель", || Some(switch.hiding()).filter(|h| !matches!(h, Hiding::Busy(_))))?;
+        check(&format!("переключатель: {on}"), done == Hiding::Known { on, fresh: true } && opens() != on);
+    }
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let sony = [1, 2, 3, 4, 5, 0xA4];
     let kind = match std::env::args().nth(1).as_deref() {
@@ -346,6 +381,9 @@ fn main() -> anyhow::Result<()> {
         let ms = soon(|| last()[motors..motors + 2] == want);
         check(&format!("вибрация {}/{}, {ms:?} мс", want[1], want[0]), ms.is_some());
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if std::env::args().nth(2).as_deref() == Some("hide") {
+        hiding(&mut engine, &mut check)?;
     }
     engine.stop();
     if bad > 0 {

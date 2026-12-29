@@ -135,6 +135,8 @@ pub struct Config {
     pub dark: Option<bool>,
     /// Название геймпада, похожего на DualShock 4; `None` — определить самой программе.
     pub model: Option<Model>,
+    /// Прятать от игр каждый подключённый геймпад.
+    pub hide_pad: bool,
     /// Язык окна; `None` — как в Windows.
     pub lang: Option<Lang>,
 }
@@ -156,6 +158,7 @@ impl Default for Config {
             close_to_tray: true,
             dark: None,
             model: None,
+            hide_pad: false,
             lang: None,
         }
     }

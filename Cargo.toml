@@ -1,6 +1,6 @@
 [package]
 name = "gamepro-bridge"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "GamePro GPS13B как геймпад Xbox 360 с вибрацией"
 license = "MIT"

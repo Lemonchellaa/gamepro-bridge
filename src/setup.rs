@@ -7,7 +7,7 @@
 use crate::lang::{tr, trf};
 use crate::log::log;
 use crate::run::lock;
-use crate::{hidhide, update, usbip};
+use crate::{hid, hidhide, update, usbip};
 use anyhow::{bail, Result};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -99,9 +99,25 @@ impl Item {
 /// Состояние обоих драйверов в порядке `Part::ALL`.
 pub type Items = [Item; 2];
 
+/// Скрытие геймпада от игр.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Hiding {
+    /// Ещё не узнали.
+    #[default]
+    Unknown,
+    /// Как сейчас; `fresh` — только что переключили.
+    Known {
+        on: bool,
+        fresh: bool,
+    },
+    Busy(bool),
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct Setup {
     items: Mutex<Items>,
+    hiding: Mutex<Hiding>,
 }
 
 impl Setup {
@@ -112,12 +128,66 @@ impl Setup {
     }
 
     #[cfg(feature = "demo")]
-    pub fn demo(items: Items) -> Arc<Self> {
-        Arc::new(Self { items: Mutex::new(items) })
+    pub fn demo(items: Items, hiding: Hiding) -> Arc<Self> {
+        Arc::new(Self { items: Mutex::new(items), hiding: Mutex::new(hiding) })
     }
 
     pub fn items(&self) -> Items {
         lock(&self.items).clone()
+    }
+
+    pub fn hiding(&self) -> Hiding {
+        lock(&self.hiding).clone()
+    }
+
+    /// Узнаёт у HidHide, скрыт ли геймпад.
+    pub fn look_at_hiding(self: &Arc<Self>) {
+        self.ask_hidhide(None);
+    }
+
+    /// Прячет подключённые геймпады от игр или показывает снова.
+    pub fn set_hiding(self: &Arc<Self>, on: bool) {
+        self.ask_hidhide(Some(on));
+    }
+
+    fn ask_hidhide(self: &Arc<Self>, change: Option<bool>) {
+        // Снимки окна не должны менять настоящий HidHide.
+        #[cfg(feature = "demo")]
+        if let Some(on) = change {
+            *lock(&self.hiding) = Hiding::Known { on, fresh: true };
+            return;
+        }
+        {
+            let mut h = lock(&self.hiding);
+            if matches!(*h, Hiding::Busy(_)) {
+                return;
+            }
+            if let Some(on) = change {
+                *h = Hiding::Busy(on);
+            }
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let result = match change {
+                None => hidhide::hides(&hid::connected()).map(|on| Hiding::Known { on, fresh: false }),
+                Some(on) => if on { hidhide::hide(&hid::connected()) } else { hidhide::show() }
+                    .map(|()| Hiding::Known { on, fresh: true }),
+            };
+            match (&result, change) {
+                (Err(e), _) => log(&format!("HidHide: {e:#}")),
+                (_, Some(on)) => log(if on {
+                    "геймпад скрыт от игр"
+                } else {
+                    "геймпад снова виден играм"
+                }),
+                _ => {}
+            }
+            let mut h = lock(&me.hiding);
+            // Пока узнавали состояние, его могли начать менять.
+            if change.is_some() || !matches!(*h, Hiding::Busy(_)) {
+                *h = result.unwrap_or_else(|e| Hiding::Failed(format!("{e:#}")));
+            }
+        });
     }
 
     /// Драйвер могли поставить или удалить без нас.

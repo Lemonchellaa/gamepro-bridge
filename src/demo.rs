@@ -8,7 +8,7 @@ use gamepro_bridge::engine::{Engine, Status};
 use gamepro_bridge::lang::{tr, Lang};
 use gamepro_bridge::light::Effect;
 use gamepro_bridge::model::{Model, PadInfo};
-use gamepro_bridge::setup::{Item, Setup, Step};
+use gamepro_bridge::setup::{Hiding, Item, Setup, Step};
 use gamepro_bridge::update::{Phase, Release, Updater};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -73,8 +73,8 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.8.0".into();
-    release.notes = include_str!("../docs/releases/0.7.0.md").into();
+    release.version = "0.9.0".into();
+    release.notes = include_str!("../docs/releases/0.8.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),
@@ -94,7 +94,16 @@ pub fn shared() -> Shared {
         };
         Item { installed, step }
     };
-    let setup = Setup::demo([item("usbip"), item("hidhide")]);
+    // Скрытие: `0` выключено, `new` только что включено, `busy`, `bad`.
+    let hiding = match get("hide").as_deref() {
+        Some("0") => Hiding::Known { on: false, fresh: false },
+        Some("new") => Hiding::Known { on: true, fresh: true },
+        Some("shown") => Hiding::Known { on: false, fresh: true },
+        Some("busy") => Hiding::Busy(true),
+        Some("bad") => Hiding::Failed(tr("в HidHide включён обратный список программ, выключите его там").into()),
+        _ => Hiding::Known { on: true, fresh: false },
+    };
+    let setup = Setup::demo([item("usbip"), item("hidhide")], hiding);
     Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase), setup }
 }
 
