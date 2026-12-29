@@ -205,18 +205,19 @@ Waiting for the gamepad
 | | Stickmorph | DS4Windows + VIIPER |
 | --- | --- | --- |
 | Memory in the tray | **2.5 MB** | 75 MB |
-| Memory with the window open | **45–53 MB** | 73 MB |
-| CPU in the tray, one core | **0.2–1%** | 28% |
-| CPU with the window open, one core | **0.4–1.8%** | 16–31% |
+| Memory with the window open | **44–46 MB** | 73 MB |
+| CPU in the tray, one core | **0.6%** | 28% |
+| CPU with the window open, one core | **0.7%** | 16–31% |
 
 DS4Windows does more: gyro, macros, profiles and several gamepads at once. Stickmorph is simpler and lighter.
 
 <details>
 <summary><b>How this was measured</b></summary>
 
-- Stickmorph 0.4.2 and DS4Windows Nexus v1, one Windows 11 PC, the same gamepad (GPS13B) over Bluetooth. The apps ran one at a time. Measuring script: [tools/ram.ps1](tools/ram.ps1).
+- Stickmorph 0.9.0 was measured on December 29, 2026, DS4Windows Nexus v1 on December 28. The Windows 11 PC and the gamepad (a GPS13B over Bluetooth) were the same, and the apps ran one at a time. Measuring script: [tools/ram.ps1](tools/ram.ps1).
 - Memory is shown as Task Manager reports it. The DS4Windows figure adds up two processes: the app itself and VIIPER, which creates the virtual controller.
-- Stickmorph was measured in the tray right after starting there, DS4Windows after minimizing its window. Once you open and close the Stickmorph window, about 68 MB stays committed, compared with 168 MB for DS4Windows in the tray.
+- Stickmorph memory was measured right after starting, DS4Windows in the tray after minimizing its window. Once you close the Stickmorph window to the tray, Task Manager shows about 2 MB, but 60–70 MB stays committed. DS4Windows has 168 MB committed in the tray.
+- Stickmorph CPU load was counted in processor cycles: the usual Windows time counter is too coarse for it and showed anything from 0 to 3%. DS4Windows was measured with that usual counter.
 - Each measurement lasted only 8 seconds, and results will differ on other PCs.
 
 </details>
