@@ -58,7 +58,8 @@ pub fn shared() -> Shared {
         Some("ds4") => Model::DualShock4,
         Some("ds5") => Model::DualSense,
         Some("edge") => Model::DualSenseEdge,
-        _ => Model::Gps13b,
+        Some("gps") => Model::Gps13b,
+        _ => Model::DualSense,
     };
     st.pad = st.link.map(|_| Arc::new(PadInfo { model, details: String::new() }));
     st.state.battery = num("battery").map(|b| b as u8);
@@ -74,7 +75,7 @@ pub fn shared() -> Shared {
     }
     let mut release = Release::default();
     release.version = "0.10.0".into();
-    release.notes = include_str!("../docs/releases/0.9.0.md").into();
+    release.notes = include_str!("../docs/releases/0.8.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),
