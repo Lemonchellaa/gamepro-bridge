@@ -281,6 +281,6 @@ You only need Rust to build it.
 cargo build --release
 ```
 
-How the app works, diagnostics, window screenshots and the release process are described in [docs/development.md](docs/development.md) (in Russian). The Roboto Flex font is distributed under the [OFL](assets/fonts/OFL.txt).
+How the app works, diagnostics, window screenshots and the release process are described in [docs/development.md](docs/development.md) (in Russian). The app is distributed under the [MIT license](LICENSE), the Roboto Flex font under the [OFL](assets/fonts/OFL.txt).
 
 <sub>Unofficial app. DualShock, DualSense, PlayStation and Xbox are trademarks of their owners.</sub>

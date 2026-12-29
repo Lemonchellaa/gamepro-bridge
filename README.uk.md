@@ -281,6 +281,6 @@ DS4Windows уміє більше: гіроскоп, макроси, профіл
 cargo build --release
 ```
 
-Будову програми, діагностику, знімки вікна та випуск версій описано в [docs/development.md](docs/development.md) (російською). Шрифт Roboto Flex поширюється за ліцензією [OFL](assets/fonts/OFL.txt).
+Будову програми, діагностику, знімки вікна та випуск версій описано в [docs/development.md](docs/development.md) (російською). Програма поширюється за ліцензією [MIT](LICENSE), шрифт Roboto Flex — за ліцензією [OFL](assets/fonts/OFL.txt).
 
 <sub>Неофіційна програма. DualShock, DualSense, PlayStation і Xbox — торговельні марки своїх власників.</sub>
