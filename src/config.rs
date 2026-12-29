@@ -176,7 +176,7 @@ impl Config {
     }
 
     pub fn path() -> PathBuf {
-        std::env::current_exe().unwrap_or_default().with_file_name("config.json")
+        crate::run::my_exe().unwrap_or_default().with_file_name("config.json")
     }
 
     /// Повреждённый файл сохраняется рядом как config.bad.json, настройки берутся по умолчанию.

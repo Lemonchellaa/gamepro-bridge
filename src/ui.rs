@@ -399,10 +399,12 @@ impl App {
         let time = ui.input(|i| i.time) as f32;
         let turn = if checking && m.enabled { time * 5.0 } else { 0.0 };
         m.moving |= checking;
-        let at = pos2(t.right() + 28.0, 24.0);
-        if w::icon_button(ui, m, &pal, at, Icon::Refresh, tr("Проверить обновления"), turn)
-            .on_hover_text(tr("Проверить обновления"))
-            .clicked()
+        let managed = matches!(phase, Phase::Winget);
+        let at = pos2(t.right() + if managed { -10.0 } else { 28.0 }, 24.0);
+        if !managed
+            && w::icon_button(ui, m, &pal, at, Icon::Refresh, tr("Проверить обновления"), turn)
+                .on_hover_text(tr("Проверить обновления"))
+                .clicked()
             && !checking
         {
             self.shared.updater.check_async();
@@ -410,6 +412,7 @@ impl App {
         let short = match &phase {
             Phase::Checking => tr("Проверяю обновления…"),
             Phase::UpToDate => tr("Последняя версия"),
+            Phase::Winget => tr("Обновляется через winget"),
             Phase::Failed(_, None) => tr("Не удалось проверить"),
             _ => "",
         };

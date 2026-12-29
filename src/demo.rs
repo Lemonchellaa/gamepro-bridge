@@ -80,6 +80,7 @@ pub fn shared() -> Shared {
         Some("new") => Phase::Available(release),
         Some("load") => Phase::Downloading(release),
         Some("latest") => Phase::UpToDate,
+        Some("winget") => Phase::Winget,
         Some("bad") => Phase::Failed(tr("контрольная сумма не совпала").into(), Some(release)),
         _ => Phase::Idle,
     };

@@ -6,7 +6,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 const LIMIT: u64 = 512 * 1024;
 
 pub fn log(text: &str) {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::run::my_exe() else {
         return;
     };
     let path = exe.with_file_name("bridge.log");

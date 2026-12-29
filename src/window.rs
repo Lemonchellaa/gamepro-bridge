@@ -93,7 +93,7 @@ pub fn minimized() -> bool {
 }
 
 fn autostart_command() -> std::io::Result<String> {
-    Ok(format!("\"{}\" {TRAY_ARG}", std::env::current_exe()?.display()))
+    Ok(format!("\"{}\" {TRAY_ARG}", stickmorph::run::my_exe()?.display()))
 }
 
 /// Включён ли автозапуск именно этого файла: запись на старый путь не считается.
@@ -126,7 +126,7 @@ pub fn move_autostart() {
     let Ok(run) = user.open_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE) else {
         return;
     };
-    let (Ok(old), Ok(exe)) = (run.get_value::<String, _>(OLD_RUN_NAME), std::env::current_exe()) else {
+    let (Ok(old), Ok(exe)) = (run.get_value::<String, _>(OLD_RUN_NAME), stickmorph::run::my_exe()) else {
         return;
     };
     if !ours(&old, &exe) {

@@ -52,6 +52,8 @@ pub struct Release {
 pub enum Phase {
     #[default]
     Idle,
+    /// Программу поставил winget, он же её и обновляет.
+    Winget,
     Checking,
     UpToDate,
     Available(Release),
@@ -166,6 +168,13 @@ fn download(r: &Release, to: &Path) -> Result<()> {
     })
 }
 
+/// Копия из папки пакетов winget. Самому её менять нельзя: winget сверяет файл с каталогом
+/// и откажется обновлять или удалять изменённый.
+fn from_winget(exe: &Path) -> bool {
+    let parts: Vec<String> = exe.iter().map(|p| p.to_string_lossy().to_lowercase()).collect();
+    parts.windows(2).any(|w| w[0] == "winget" && w[1] == "packages")
+}
+
 fn new_path(exe: &Path) -> PathBuf {
     exe.with_extension("new.exe")
 }
@@ -188,10 +197,14 @@ impl Updater {
     /// Проверяет вскоре после запуска и дальше раз в 6 часов. Сам ничего не устанавливает.
     pub fn start() -> Arc<Self> {
         let me = Arc::new(Self::default());
+        if crate::run::my_exe().is_ok_and(|exe| from_winget(&exe)) {
+            *lock(&me.phase) = Phase::Winget;
+            return me;
+        }
         let u = me.clone();
         std::thread::spawn(move || {
             std::thread::sleep(FIRST_CHECK);
-            if let Ok(exe) = std::env::current_exe() {
+            if let Ok(exe) = crate::run::my_exe() {
                 // К этому времени программа, которая ставила обновление, уже закончила.
                 // Но если уже ставится следующее, его файлы не трогаем.
                 let phase = lock(&u.phase);
@@ -228,7 +241,7 @@ impl Updater {
     fn check(&self, manual: bool) {
         let before = {
             let mut p = lock(&self.phase);
-            if matches!(*p, Phase::Checking | Phase::Downloading(_) | Phase::Restarting) {
+            if matches!(*p, Phase::Winget | Phase::Checking | Phase::Downloading(_) | Phase::Restarting) {
                 return;
             }
             std::mem::replace(&mut *p, Phase::Checking)
@@ -260,7 +273,7 @@ impl Updater {
         let me = self.clone();
         std::thread::spawn(move || {
             let go = || -> Result<()> {
-                let exe = std::env::current_exe()?;
+                let exe = crate::run::my_exe()?;
                 let new = new_path(&exe);
                 download(&r, &new)?;
                 let mut cmd = Command::new(&new);
@@ -348,7 +361,7 @@ pub fn install_main(args: &[String]) {
     }
     let start = |flag: &str| Command::new(&target).arg(flag).args(&extra).spawn();
     let result = (|| -> Result<()> {
-        swap(&std::env::current_exe()?, &target)?;
+        swap(&crate::run::my_exe()?, &target)?;
         let mut child = match start(UPDATED_ARG) {
             Ok(c) => c,
             Err(e) => {
@@ -420,6 +433,19 @@ mod tests {
             {{"name":"other.zip","browser_download_url":"x","size":1,"digest":null}},
             {{"name":"Stickmorph.exe","browser_download_url":"https://e/x.exe","size":5,"digest":{digest}}}]}}"##
         )
+    }
+
+    #[test]
+    fn winget_copy_is_recognized() {
+        let pkg =
+            r"Microsoft\WinGet\Packages\Lemonchellaa.Stickmorph_Microsoft.Winget.Source_8wekyb3d8bbwe\Stickmorph.exe";
+        assert!(from_winget(&Path::new(r"C:\Users\a\AppData\Local").join(pkg)));
+        assert!(from_winget(Path::new(r"C:\Program Files\winget\packages\x\Stickmorph.exe")));
+        assert!(!from_winget(Path::new(r"D:\Packages\Stickmorph.exe")));
+        assert!(!from_winget(Path::new(r"D:\WinGet\Stickmorph.exe")));
+        let u = Updater { phase: Mutex::new(Phase::Winget) };
+        u.check(true);
+        assert_eq!(u.phase(), Phase::Winget);
     }
 
     #[test]

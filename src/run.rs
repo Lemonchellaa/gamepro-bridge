@@ -4,13 +4,33 @@ use crate::lang::trf;
 use anyhow::{bail, Context, Result};
 use std::io::Read;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Файл самой программы. winget запускает её через ссылку в общей папке, а настройки, автозапуск
+/// и запись в HidHide должны относиться к настоящему файлу.
+pub fn my_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(behind_link)
+}
+
+fn behind_link(path: PathBuf) -> PathBuf {
+    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink()) {
+        return path;
+    }
+    let Ok(real) = std::fs::canonicalize(&path) else {
+        return path;
+    };
+    // Приставка \\?\ в автозапуске и HidHide ни к чему: обычный путь понимают все.
+    match real.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(s) if !s.starts_with(r"UNC\") => PathBuf::from(s),
+        _ => real,
+    }
+}
 
 pub fn run(exe: &Path, args: &[&str], timeout: Duration) -> Result<String> {
     let name = exe.file_name().unwrap_or_default().to_string_lossy();
@@ -99,6 +119,27 @@ mod tests {
             Duration::from_secs(20),
         );
         assert!(out.unwrap().len() > 200_000);
+    }
+
+    #[test]
+    fn link_leads_to_the_program_itself() {
+        let dir = std::env::temp_dir().join(format!("stickmorph-link-{}", std::process::id()));
+        let (real, link) = (dir.join("Программа.exe"), dir.join("Ссылка.exe"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&real, b"MZ").unwrap();
+        // Обычный файл остаётся при своём пути: на нём держатся автозапуск и HidHide.
+        assert_eq!(behind_link(real.clone()), real);
+        assert_eq!(behind_link(dir.join("нет.exe")), dir.join("нет.exe"));
+        // Создавать ссылки можно не на каждом компьютере: нужен режим разработчика или права администратора.
+        if std::os::windows::fs::symlink_file(&real, &link).is_ok() {
+            let got = behind_link(link.clone());
+            assert_eq!(got.file_name(), real.file_name());
+            assert!(!got.to_string_lossy().starts_with(r"\\?\"), "{}", got.display());
+            assert!(got.is_file());
+        } else {
+            eprintln!("ссылку создать нельзя, проверка пропущена");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

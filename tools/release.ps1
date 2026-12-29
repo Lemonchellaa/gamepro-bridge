@@ -8,7 +8,7 @@ $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+
 if (git status --porcelain) { throw 'Есть несохранённые изменения, сначала сделайте коммит.' }
 if ($env:STICKMORPH_VERSION -or $env:STICKMORPH_BREAK -or $env:STICKMORPH_RELEASE) { throw 'Заданы переменные проверочной сборки STICKMORPH_*.' }
 $ErrorActionPreference = 'Continue'   # cargo и git пишут ход работы в stderr
-cargo test --lib; if ($LASTEXITCODE) { throw 'Тесты не прошли.' }
+cargo test; if ($LASTEXITCODE) { throw 'Тесты не прошли.' }
 cargo build --release; if ($LASTEXITCODE) { throw 'Сборка не удалась.' }
 git push; if ($LASTEXITCODE) { throw 'Не удалось отправить код.' }
 # Версии до 0.9.0 ищут файл под прежним именем: без него они не увидят обновлений.

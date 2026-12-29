@@ -35,7 +35,7 @@ fn cli(args: &[&str]) -> Result<String> {
 }
 
 fn me() -> Result<String> {
-    Ok(std::env::current_exe()?.to_string_lossy().into_owned())
+    Ok(crate::run::my_exe()?.to_string_lossy().into_owned())
 }
 
 pub fn allow_self() -> Result<()> {
