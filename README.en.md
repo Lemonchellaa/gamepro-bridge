@@ -8,7 +8,7 @@ Your PlayStation gamepad becomes an Xbox 360 controller in any Windows game.<br>
 
 <a href="https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe"><img src="docs/images/en/download.png" height="54" alt="Download for Windows"></a>
 
-<sub>Windows 10 and 11. Free, a single 3.6 MB file.</sub>
+<sub>Windows 10 and 11. Free, a single 3.7 MB file.</sub>
 
 [![version](https://img.shields.io/github/v/release/Lemonchellaa/stickmorph?label=version&color=4D8DFF)](https://github.com/Lemonchellaa/stickmorph/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/Lemonchellaa/stickmorph/total?label=downloads&color=4FB35A)](https://github.com/Lemonchellaa/stickmorph/releases)

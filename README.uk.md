@@ -8,7 +8,7 @@
 
 <a href="https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe"><img src="docs/images/uk/download.png" height="54" alt="Завантажити для Windows"></a>
 
-<sub>Windows 10 і 11. Безкоштовно, один файл на 3,6 МБ.</sub>
+<sub>Windows 10 і 11. Безкоштовно, один файл на 3,7 МБ.</sub>
 
 [![версія](https://img.shields.io/github/v/release/Lemonchellaa/stickmorph?label=%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F&color=4D8DFF)](https://github.com/Lemonchellaa/stickmorph/releases/latest)
 [![завантажень](https://img.shields.io/github/downloads/Lemonchellaa/stickmorph/total?label=%D0%B7%D0%B0%D0%B2%D0%B0%D0%BD%D1%82%D0%B0%D0%B6%D0%B5%D0%BD%D1%8C&color=4FB35A)](https://github.com/Lemonchellaa/stickmorph/releases)
