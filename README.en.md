@@ -21,6 +21,8 @@ Many Windows games only understand Xbox controllers. Stickmorph creates a virtua
 <img src="docs/images/en/demo.webp" width="835" alt="The app window with a DualSense, a DualShock 4 and a DualSense Edge changes colors along with the light">
 </div>
 
+Not sure you need an app? Start with the [guide “Game not detecting your controller”](https://lemonchellaa.github.io/stickmorph/en/): a Steam setting is often enough.
+
 ## Gamepads
 
 | Gamepad | Status |

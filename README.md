@@ -21,6 +21,8 @@
 <img src="docs/images/demo.webp" width="835" alt="Окно программы с DualSense, DualShock 4 и DualSense Edge меняет цвета вслед за подсветкой">
 </div>
 
+Не уверены, что нужна программа? Начните с [инструкции «Игра не видит геймпад»](https://lemonchellaa.github.io/stickmorph/): часто хватает настройки в Steam. Как всё работает, видно в [минутном ролике](https://www.youtube.com/shorts/YpgcNqH2oTA).
+
 ## Геймпады
 
 | Геймпад | Состояние |

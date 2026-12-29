@@ -82,3 +82,7 @@ GitHub до минуты отдаёт прежний список релизов
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.6.0.md
 ```
+
+## Страница-инструкция
+
+`node site/build.mjs [папка]` собирает https://lemonchellaa.github.io/stickmorph/ на трёх языках. Готовые файлы лежат в ветке `gh-pages`.
