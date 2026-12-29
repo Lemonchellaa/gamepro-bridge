@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://lemonchellaa.github.io/stickmorph/sitemap.xml
