@@ -1,7 +1,8 @@
-// Собирает страницу-инструкцию на трёх языках: node site/build.mjs [папка]
+// Собирает инструкцию и сравнение с DS4Windows на трёх языках: node site/build.mjs [папка]
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { C } from './compare.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url)), out = path.resolve(process.argv[2] || path.join(here, 'dist'))
 const base = 'https://lemonchellaa.github.io/stickmorph/', repo = 'https://github.com/Lemonchellaa/stickmorph'
 const exe = repo + '/releases/latest/download/Stickmorph.exe', img = path.join(here, '../docs/images')
@@ -81,7 +82,7 @@ h1,h2,h3{font-family:W,F,sans-serif;font-weight:400;letter-spacing:-.02em;text-w
 h1{font-size:clamp(2.1rem,6.4vw,4.25rem);line-height:1.06;max-width:14ch}h2{font-size:clamp(1.6rem,3.6vw,2.4rem);line-height:1.15}h3{font-size:1.2rem;line-height:1.3;letter-spacing:-.01em}
 p{margin:0;max-width:62ch}a{color:inherit;text-underline-offset:.18em}a:focus-visible,summary:focus-visible{outline:3px solid var(--ink);outline-offset:3px;border-radius:.5rem}
 nav{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;padding:1.5rem 0;justify-content:space-between;align-items:baseline}nav b{font-family:W;font-weight:400;font-size:1.15rem}nav span{display:flex;gap:1.1rem;font-size:1rem}nav [aria-current]{text-decoration:none;font-weight:700}
-.bg{position:absolute;z-index:-1;fill:var(--hi);width:58rem;right:-19rem;top:-17rem}header{padding-bottom:4rem;position:relative;isolation:isolate}
+.bg{position:absolute;z-index:-1;fill:var(--hi);width:58rem;right:-19rem;top:-17rem}header{padding-bottom:4rem;position:relative;isolation:isolate;overflow-x:clip}
 header p{font-size:1.3rem;line-height:1.5;margin-top:1.4rem;max-width:44ch}.marks{display:flex;gap:.6rem;margin-top:2rem}.marks svg{width:3.9rem}.s{fill:var(--ink)}
 .steps{list-style:none;margin:0;padding:0 0 5rem;display:grid;gap:2.4rem;counter-reset:n}.steps li{counter-increment:n;display:grid;grid-template-columns:4rem 1fr;gap:0 1rem}.steps li:before{content:counter(n);font:400 3rem/1 W,F;grid-row:span 2}.steps p{margin-top:.4rem}
 code,kbd{font:inherit;font-weight:700;background:var(--soft);border-radius:.4rem;padding:.05em .4em}
@@ -91,31 +92,44 @@ code,kbd{font:inherit;font-weight:700;background:var(--soft);border-radius:.4rem
 .app h2.in{margin-top:4rem}.app ol{margin:1.2rem 0 0;padding-left:1.4rem;max-width:62ch;display:grid;gap:.6rem}.app code{background:#0F4A3A}
 .end{padding-top:4.5rem;padding-bottom:3rem;display:grid;gap:4rem}.end p{margin:1rem 0}.q{display:grid;gap:1.6rem;margin-top:1.6rem}.q p{margin:.3rem 0 0}footer{font-size:.95rem;padding-bottom:3rem}
 @media(max-width:36rem){.steps li{grid-template-columns:2.4rem 1fr;gap:0 .6rem}.steps li:before{font-size:2rem}.marks svg{width:3.2rem}.bg{width:40rem;right:-17rem;top:-9rem}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}`
-const strip = s => s.replace(/<[^>]+>/g, '')
+const sub = 'ds4windows/'
+const table = '.cmp{border-collapse:collapse;width:100%;margin-top:1.6rem}.cmp th,.cmp td{text-align:left;vertical-align:top;padding:.8rem 1rem .8rem 0;border-bottom:2px solid var(--hi)}.cmp thead th{font-weight:700}.cmp tbody th{font-weight:400}.cmp td{font-weight:700;width:24%}.pick{display:grid;grid-template-columns:1fr 1fr;gap:2.5rem;padding:4rem 0}.pick p{margin-top:.8rem}@media(max-width:36rem){.pick{grid-template-columns:1fr}.cmp{font-size:1rem}.cmp th,.cmp td{padding-right:.6rem}}'
+const get = t => `<a class="dl pc" href="${exe}">${t.dl}</a><button class="dl ph" type="button">${t.send}</button>`
+// Одна страница: p — путь внутри языка, body — содержимое <main>
+function page(k, t, p, { title, desc, h1, lead, ld, body, style = '', marks: m = '' }) {
+  const R = (t.dir + p).split('/').slice(0, -1).map(() => '..').join('/') || '.', url = base + t.dir + p
+  const html = `<!DOCTYPE html>
+<html lang="${k}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<meta name="description" content="${desc}"><link rel="canonical" href="${url}">
+${Object.entries(L).map(([c, x]) => `<link rel="alternate" hreflang="${c}" href="${base + x.dir + p}">`).join('')}<link rel="alternate" hreflang="x-default" href="${base}en/${p}">
+<meta property="og:type" content="article"><meta property="og:title" content="${title}"><meta property="og:description" content="${desc}"><meta property="og:url" content="${url}"><meta property="og:image" content="${base}social.png"><meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#8CE0C8"><link rel="icon" href="${R}/icon.png">
+<style>${css.replaceAll('url(R/', `url(${R}/`)}${style}</style><script>if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent))document.documentElement.className='phone'</script><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body>
+<header><div class="w"><svg class="bg" viewBox="-400 -400 800 800" aria-hidden="true"><path d="${blob(365, 24, 9, .2)}"/></svg>
+<nav><b>${p ? `<a href="${R}/${t.dir}">Stickmorph</a>` : 'Stickmorph'}</b><span>${Object.entries(L).map(([c, x]) => `<a href="${R}/${x.dir}${p}" lang="${c}" hreflang="${c}"${c == k ? ' aria-current="page"' : ''}>${x.name}</a>`).join('')}</span></nav>
+<h1>${h1}</h1><p>${lead}</p><div class="get">${get(t)}<p class="pc">${t.free}</p><p class="ph">${t.phone}</p></div>${m}</div></header>
+<main>${body(R)}</main>
+<footer class="w"><p>${t.foot}</p></footer><script>for(const b of document.querySelectorAll('button.dl'))b.onclick=async()=>{const u=${JSON.stringify(url)};try{if(navigator.share)await navigator.share({title:'Stickmorph',url:u});else{await navigator.clipboard.writeText(u);b.textContent=${JSON.stringify(t.sent)}}}catch(e){if(e.name!=='AbortError')prompt('',u)}}</script></body></html>`
+  fs.mkdirSync(path.join(out, t.dir, p), { recursive: true }); fs.writeFileSync(path.join(out, t.dir, p, 'index.html'), html)
+  console.log(k, p || '/', title.length, desc.length)
+}
 fs.rmSync(out, { recursive: true, force: true })
 for (const [k, t] of Object.entries(L)) {
-  const R = t.dir ? '..' : '.', url = base + t.dir
   const ld = { '@context': 'https://schema.org', '@graph': [
     { '@type': 'FAQPage', inLanguage: k, mainEntity: t.qs.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
     { '@type': 'SoftwareApplication', name: 'Stickmorph', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', license: repo + '/blob/main/LICENSE', url: repo, downloadUrl: exe, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' } }] }
-  const html = `<!DOCTYPE html>
-<html lang="${k}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t.title}</title>
-<meta name="description" content="${t.desc}"><link rel="canonical" href="${url}">
-${Object.entries(L).map(([c, x]) => `<link rel="alternate" hreflang="${c}" href="${base + x.dir}">`).join('')}<link rel="alternate" hreflang="x-default" href="${base}en/">
-<meta property="og:type" content="article"><meta property="og:title" content="${t.title}"><meta property="og:description" content="${t.desc}"><meta property="og:url" content="${url}"><meta property="og:image" content="${base}social.png"><meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#8CE0C8"><link rel="icon" href="${R}/icon.png">
-<style>${css.replaceAll('url(R/', `url(${R}/`)}</style><script>if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent))document.documentElement.className='phone'</script><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body>
-<header><div class="w"><svg class="bg" viewBox="-400 -400 800 800" aria-hidden="true"><path d="${blob(365, 24, 9, .2)}"/></svg>
-<nav><b>Stickmorph</b><span>${Object.entries(L).map(([c, x]) => `<a href="${R}/${x.dir}" lang="${c}" hreflang="${c}"${c == k ? ' aria-current="page"' : ''}>${x.name}</a>`).join('')}</span></nav>
-<h1>${t.h1}</h1><p>${t.lead}</p><div class="get"><a class="dl pc" href="${exe}">${t.dl}</a><button class="dl ph" type="button">${t.send}</button><p class="pc">${t.free}</p><p class="ph">${t.phone}</p></div><div class="marks">${marks.join('')}</div></div></header>
-<main><div class="w"><ol class="steps">${t.steps.map(([h, p]) => `<li><h2 style="font-size:1.45rem">${h}</h2><p>${p}</p></li>`).join('')}</ol></div>
+
+  page(k, t, '', { title: t.title, desc: t.desc, h1: t.h1, lead: t.lead, ld, marks: `<div class="marks">${marks.join('')}</div>`, body: R => `<div class="w"><ol class="steps">${t.steps.map(([h, p]) => `<li><h2 style="font-size:1.45rem">${h}</h2><p>${p}</p></li>`).join('')}</ol></div>
 <section class="app"><div class="w"><h2>${t.appH}</h2><p>${t.app}</p><div class="go"><a class="dl pc" href="${exe}">${t.dl}</a><button class="dl ph" type="button">${t.send}</button><a href="${repo + t.readme}">${t.gh}</a>${t.video ? `<a href="${t.video}">${t.watch}</a>` : ''}</div>
 <img src="${R}/window-${k}.png" width="1670" height="1044" alt="${t.alt}" loading="lazy"><h2 class="in">${t.insH}</h2><ol>${t.ins.map(x => `<li>${x}</li>`).join('')}</ol></div></section>
-<div class="w end"><section><h2>${t.honH}</h2><p>${t.hon}</p><p><a href="${repo}/issues/new?template=${t.form}">${t.tell}</a></p></section>
-<section><h2>${t.qH}</h2><div class="q">${t.qs.map(([q, a]) => `<div><h3>${q}</h3><p>${a}</p></div>`).join('')}</div></section></div></main>
-<footer class="w"><p>${t.foot}</p></footer><script>for(const b of document.querySelectorAll('button.dl'))b.onclick=async()=>{const u=${JSON.stringify(url)};try{if(navigator.share)await navigator.share({title:'Stickmorph',url:u});else{await navigator.clipboard.writeText(u);b.textContent=${JSON.stringify(t.sent)}}}catch(e){if(e.name!=='AbortError')prompt('',u)}}</script></body></html>`
-  fs.mkdirSync(path.join(out, t.dir), { recursive: true }); fs.writeFileSync(path.join(out, t.dir, 'index.html'), html)
+<div class="w end"><section><h2>${t.honH}</h2><p>${t.hon}</p><p><a href="${R}/${t.dir}${sub}">${C[k].link}</a></p><p><a href="${repo}/issues/new?template=${t.form}">${t.tell}</a></p></section>
+<section><h2>${t.qH}</h2><div class="q">${t.qs.map(([q, a]) => `<div><h3>${q}</h3><p>${a}</p></div>`).join('')}</div></section></div>` })
+  const c = C[k]
+  page(k, t, sub, { title: c.title, desc: c.desc, h1: c.h1, lead: c.lead, style: table, ld: { ...ld, '@graph': ld['@graph'].slice(1) }, body: R => `<div class="w"><section><h2>${c.tH}</h2><table class="cmp"><thead><tr>${c.cols.map(v => v ? `<th scope="col">${v}</th>` : '<td></td>').join('')}</tr></thead><tbody>${c.rows.map(([n, a, b]) => `<tr><th scope="row">${n}</th><td>${a}</td><td>${b}</td></tr>`).join('')}</tbody></table></section>
+<div class="pick"><section><h2>${c.bH}</h2><p>${c.b}</p></section><section><h2>${c.aH}</h2><p>${c.a}</p></section></div></div>
+<section class="app"><div class="w"><h2>${c.mH}</h2><ol>${c.m.map(v => `<li>${v}</li>`).join('')}</ol><div class="go" style="margin-top:2rem">${get(t)}<a href="${repo + t.readme}">${t.gh}</a></div>
+<img src="${R}/window-${k}.png" width="1670" height="1044" alt="${t.alt}" loading="lazy"></div></section>
+<div class="w end"><section><h2>${c.hH}</h2><p>${c.h}</p><p><a href="${repo}/blob/main/tools/ram.ps1">${c.script}</a></p></section><section><h2>${t.honH}</h2><p>${t.hon}</p><p><a href="${R}/${t.dir}">${c.back}</a></p></section></div>` })
   fs.copyFileSync(path.join(img, t.pic), path.join(out, `window-${k}.png`))
-  console.log(k, strip(t.title).length, t.desc.length)
 }
 for (const f of ['RobotoFlex-Regular.ttf', 'RobotoFlex-Bold.ttf', 'RobotoFlex-Wide.ttf', 'icon.png']) fs.copyFileSync(path.join(here, f), path.join(out, f))
 fs.copyFileSync(path.join(img, 'social.png'), path.join(out, 'social.png'))
@@ -123,4 +137,4 @@ fs.writeFileSync(path.join(out, '.nojekyll'), '')
 // Подтверждение сайта в Google Search Console: без этого файла доступ пропадёт
 fs.writeFileSync(path.join(out, 'google9bf1b901591743f0.html'), 'google-site-verification: google9bf1b901591743f0.html')
 fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${base}sitemap.xml\n`)
-fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.values(L).map(t => `<url><loc>${base + t.dir}</loc></url>`).join('')}</urlset>\n`)
+fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.values(L).flatMap(t => ['', sub].map(p => `<url><loc>${base + t.dir + p}</loc></url>`)).join('')}</urlset>\n`)
