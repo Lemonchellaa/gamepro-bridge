@@ -120,5 +120,7 @@ ${Object.entries(L).map(([c, x]) => `<link rel="alternate" hreflang="${c}" href=
 for (const f of ['RobotoFlex-Regular.ttf', 'RobotoFlex-Bold.ttf', 'RobotoFlex-Wide.ttf', 'icon.png']) fs.copyFileSync(path.join(here, f), path.join(out, f))
 fs.copyFileSync(path.join(img, 'social.png'), path.join(out, 'social.png'))
 fs.writeFileSync(path.join(out, '.nojekyll'), '')
+// Подтверждение сайта в Google Search Console: без этого файла доступ пропадёт
+fs.writeFileSync(path.join(out, 'google9bf1b901591743f0.html'), 'google-site-verification: google9bf1b901591743f0.html')
 fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${base}sitemap.xml\n`)
 fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.values(L).map(t => `<url><loc>${base + t.dir}</loc></url>`).join('')}</urlset>\n`)
