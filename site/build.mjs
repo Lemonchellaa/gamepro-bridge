@@ -18,7 +18,7 @@ const L = {
       ['Игра знает только Xbox', 'Тогда нужна программа, которая создаёт виртуальный геймпад Xbox 360 и передаёт на него ваши кнопки. Это умеют DS4Windows и Stickmorph.']],
     appH: 'Stickmorph превращает его в Xbox 360',
     app: 'Бесплатная программа для Windows 10 и 11 с открытым кодом. Один файл на 3,7 МБ. Передаёт кнопки, стики и вибрацию, меняет подсветку, а тачпад работает как мышь.',
-    dl: 'Скачать для Windows', gh: 'Открыть на GitHub', watch: 'Посмотреть видео, 1 минута', alt: 'Окно Stickmorph: геймпад, заряд, вибрация, подсветка',
+    dl: 'Скачать для Windows', free: 'Бесплатно, один файл на 3,7 МБ, Windows 10 и 11.', send: 'Отправить на компьютер', sent: 'Ссылка скопирована', phone: 'Программа работает на компьютере. Отправьте себе ссылку в мессенджер или на почту и откройте её там.', gh: 'Открыть на GitHub', watch: 'Посмотреть видео, 1 минута', alt: 'Окно Stickmorph: геймпад, заряд, вибрация, подсветка',
     insH: 'Как установить', ins: ['Положите <code>Stickmorph.exe</code> в постоянную папку и запустите. Файл не подписан, поэтому Windows может показать предупреждение.', 'Согласитесь установить драйвер USBip: он создаёт виртуальный геймпад.', 'Перезагрузите компьютер и подключите геймпад.', 'Когда в окне появится «Xbox 360», запускайте игру.'],
     honH: 'Что проверено, а что нет', hon: 'На настоящем железе программа проверена с GamePro GPS13B, он совместим с DualShock 4. Сами DualShock 4 и DualSense пока поддерживаются экспериментально: их проверяли только на виртуальном геймпаде. Адаптивные курки не работают. Если нужны гироскоп, макросы или профили, выбирайте DS4Windows.',
     tell: 'Рассказать, как работает ваш геймпад', form: 'gamepad-ru.yml',
@@ -39,7 +39,7 @@ const L = {
       ['Гра знає лише Xbox', 'Тоді потрібна програма, яка створює віртуальний геймпад Xbox 360 і передає на нього ваші кнопки. Це вміють DS4Windows і Stickmorph.']],
     appH: 'Stickmorph перетворює його на Xbox 360',
     app: 'Безкоштовна програма для Windows 10 і 11 з відкритим кодом. Один файл на 3,7 МБ. Передає кнопки, стіки й вібрацію, змінює підсвічування, а тачпад працює як миша.',
-    dl: 'Завантажити для Windows', gh: 'Відкрити на GitHub', alt: 'Вікно Stickmorph: геймпад, заряд, вібрація, підсвічування',
+    dl: 'Завантажити для Windows', free: 'Безкоштовно, один файл на 3,7 МБ, Windows 10 і 11.', send: 'Надіслати на комп’ютер', sent: 'Посилання скопійовано', phone: 'Програма працює на комп’ютері. Надішліть собі посилання в месенджер або на пошту й відкрийте його там.', gh: 'Відкрити на GitHub', alt: 'Вікно Stickmorph: геймпад, заряд, вібрація, підсвічування',
     insH: 'Як встановити', ins: ['Покладіть <code>Stickmorph.exe</code> у постійну теку й запустіть. Файл не підписано, тому Windows може показати попередження.', 'Погодьтеся встановити драйвер USBip: він створює віртуальний геймпад.', 'Перезавантажте комп’ютер і під’єднайте геймпад.', 'Коли у вікні з’явиться «Xbox 360», запускайте гру.'],
     honH: 'Що перевірено, а що ні', hon: 'На справжньому залізі програму перевірено з GamePro GPS13B, він сумісний із DualShock 4. Самі DualShock 4 і DualSense поки підтримуються експериментально: їх перевіряли лише на віртуальному геймпаді. Адаптивні курки не працюють. Якщо потрібні гіроскоп, макроси або профілі, обирайте DS4Windows.',
     tell: 'Розповісти, як працює ваш геймпад', form: 'gamepad-uk.yml',
@@ -60,7 +60,7 @@ const L = {
       ['The game only knows Xbox', 'You need an app that creates a virtual Xbox 360 controller and passes your buttons to it. DS4Windows and Stickmorph both do this.']],
     appH: 'Stickmorph turns it into an Xbox 360 pad',
     app: 'A free, open-source app for Windows 10 and 11. One 3.7 MB file. It passes on buttons, sticks and rumble, controls the lightbar, and lets the touchpad work as a mouse.',
-    dl: 'Download for Windows', gh: 'View on GitHub', alt: 'Stickmorph window: controller, battery, rumble, lightbar',
+    dl: 'Download for Windows', free: 'Free, one 3.7 MB file, Windows 10 and 11.', send: 'Send to my computer', sent: 'Link copied', phone: 'The app runs on a computer. Send yourself the link in a messenger or by email and open it there.', gh: 'View on GitHub', alt: 'Stickmorph window: controller, battery, rumble, lightbar',
     insH: 'How to install', ins: ['Put <code>Stickmorph.exe</code> in a permanent folder and run it. The file is not signed, so Windows may show a warning.', 'Agree to install the USBip driver: it creates the virtual controller.', 'Restart the computer and connect the controller.', 'When the window shows “Xbox 360”, start your game.'],
     honH: 'What is tested and what is not', hon: 'On real hardware, the app has been tested with a GamePro GPS13B, which is DualShock 4 compatible. DualShock 4 and DualSense support is experimental: they were checked with a virtual device only. Adaptive triggers do not work. If you need gyro, macros or profiles, choose DS4Windows.',
     tell: 'Tell us how your controller works', form: 'gamepad-en.yml',
@@ -87,6 +87,7 @@ header p{font-size:1.3rem;line-height:1.5;margin-top:1.4rem;max-width:44ch}.mark
 code,kbd{font:inherit;font-weight:700;background:var(--soft);border-radius:.4rem;padding:.05em .4em}
 .app{background:var(--ink);color:var(--soft);padding:4.5rem 0}.app p{margin:1rem 0 1.8rem}.app a:focus-visible{outline-color:var(--bg)}.app img{display:block;width:100%;height:auto;margin-top:3rem}
 .go{display:flex;flex-wrap:wrap;gap:1rem 1.6rem;align-items:center}.dl{background:var(--bg);color:var(--ink);font-weight:700;font-size:1.2rem;text-decoration:none;padding:.9rem 1.7rem;border-radius:2rem;transition:border-radius .2s}.dl:hover{border-radius:.8rem}
+.get{margin-top:1.8rem}header .dl{background:var(--ink);color:var(--soft)}header .get p{font-size:1.05rem;margin-top:.8rem}button.dl{font-family:inherit;line-height:inherit;border:0;cursor:pointer}button.dl:focus-visible{outline:3px solid currentColor;outline-offset:3px}.ph,.phone .pc{display:none}.phone .ph{display:inline-block}.phone p.ph{display:block}
 .app h2.in{margin-top:4rem}.app ol{margin:1.2rem 0 0;padding-left:1.4rem;max-width:62ch;display:grid;gap:.6rem}.app code{background:#0F4A3A}
 .end{padding-top:4.5rem;padding-bottom:3rem;display:grid;gap:4rem}.end p{margin:1rem 0}.q{display:grid;gap:1.6rem;margin-top:1.6rem}.q p{margin:.3rem 0 0}footer{font-size:.95rem;padding-bottom:3rem}
 @media(max-width:36rem){.steps li{grid-template-columns:2.4rem 1fr;gap:0 .6rem}.steps li:before{font-size:2rem}.marks svg{width:3.2rem}.bg{width:40rem;right:-17rem;top:-9rem}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}`
@@ -102,16 +103,16 @@ for (const [k, t] of Object.entries(L)) {
 <meta name="description" content="${t.desc}"><link rel="canonical" href="${url}">
 ${Object.entries(L).map(([c, x]) => `<link rel="alternate" hreflang="${c}" href="${base + x.dir}">`).join('')}<link rel="alternate" hreflang="x-default" href="${base}en/">
 <meta property="og:type" content="article"><meta property="og:title" content="${t.title}"><meta property="og:description" content="${t.desc}"><meta property="og:url" content="${url}"><meta property="og:image" content="${base}social.png"><meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#8CE0C8"><link rel="icon" href="${R}/icon.png">
-<style>${css.replaceAll('url(R/', `url(${R}/`)}</style><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body>
+<style>${css.replaceAll('url(R/', `url(${R}/`)}</style><script>if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent))document.documentElement.className='phone'</script><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body>
 <header><div class="w"><svg class="bg" viewBox="-400 -400 800 800" aria-hidden="true"><path d="${blob(365, 24, 9, .2)}"/></svg>
 <nav><b>Stickmorph</b><span>${Object.entries(L).map(([c, x]) => `<a href="${R}/${x.dir}" lang="${c}" hreflang="${c}"${c == k ? ' aria-current="page"' : ''}>${x.name}</a>`).join('')}</span></nav>
-<h1>${t.h1}</h1><p>${t.lead}</p><div class="marks">${marks.join('')}</div></div></header>
+<h1>${t.h1}</h1><p>${t.lead}</p><div class="get"><a class="dl pc" href="${exe}">${t.dl}</a><button class="dl ph" type="button">${t.send}</button><p class="pc">${t.free}</p><p class="ph">${t.phone}</p></div><div class="marks">${marks.join('')}</div></div></header>
 <main><div class="w"><ol class="steps">${t.steps.map(([h, p]) => `<li><h2 style="font-size:1.45rem">${h}</h2><p>${p}</p></li>`).join('')}</ol></div>
-<section class="app"><div class="w"><h2>${t.appH}</h2><p>${t.app}</p><div class="go"><a class="dl" href="${exe}">${t.dl}</a><a href="${repo + t.readme}">${t.gh}</a>${t.video ? `<a href="${t.video}">${t.watch}</a>` : ''}</div>
+<section class="app"><div class="w"><h2>${t.appH}</h2><p>${t.app}</p><div class="go"><a class="dl pc" href="${exe}">${t.dl}</a><button class="dl ph" type="button">${t.send}</button><a href="${repo + t.readme}">${t.gh}</a>${t.video ? `<a href="${t.video}">${t.watch}</a>` : ''}</div>
 <img src="${R}/window-${k}.png" width="1670" height="1044" alt="${t.alt}" loading="lazy"><h2 class="in">${t.insH}</h2><ol>${t.ins.map(x => `<li>${x}</li>`).join('')}</ol></div></section>
 <div class="w end"><section><h2>${t.honH}</h2><p>${t.hon}</p><p><a href="${repo}/issues/new?template=${t.form}">${t.tell}</a></p></section>
 <section><h2>${t.qH}</h2><div class="q">${t.qs.map(([q, a]) => `<div><h3>${q}</h3><p>${a}</p></div>`).join('')}</div></section></div></main>
-<footer class="w"><p>${t.foot}</p></footer></body></html>`
+<footer class="w"><p>${t.foot}</p></footer><script>for(const b of document.querySelectorAll('button.dl'))b.onclick=async()=>{const u=${JSON.stringify(url)};try{if(navigator.share)await navigator.share({title:'Stickmorph',url:u});else{await navigator.clipboard.writeText(u);b.textContent=${JSON.stringify(t.sent)}}}catch(e){if(e.name!=='AbortError')prompt('',u)}}</script></body></html>`
   fs.mkdirSync(path.join(out, t.dir), { recursive: true }); fs.writeFileSync(path.join(out, t.dir, 'index.html'), html)
   fs.copyFileSync(path.join(img, t.pic), path.join(out, `window-${k}.png`))
   console.log(k, strip(t.title).length, t.desc.length)
