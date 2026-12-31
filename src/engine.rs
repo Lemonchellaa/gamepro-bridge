@@ -23,6 +23,9 @@ const KEEP_VIRTUAL: Duration = Duration::from_secs(15);
 const RUMBLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Нет отчётов дольше этого — отпускаем все кнопки.
 const STALE: Duration = Duration::from_millis(500);
+/// Столько без единого отчёта и с неудачной записью — геймпада уже нет, хотя Windows о нём не сообщила.
+/// Пока он открыт, она не уберёт его и не подключит следующий.
+const DEAD: Duration = Duration::from_secs(3);
 /// Как часто повторять запуск HidHideCLI и подключение USBip после неудачи.
 const RETRY: Duration = Duration::from_secs(10);
 const HIDE_RETRY: Duration = Duration::from_secs(30);
@@ -248,12 +251,13 @@ impl Shared {
         boost_thread();
         pad.enable_full_reports();
         let done = Arc::new(AtomicBool::new(false));
+        let refused = Arc::new(AtomicBool::new(false));
         // Пока отправитель жив, геймпад подключён; его удаление сразу будит поток.
         let (alive, gone) = mpsc::channel::<()>();
         let threads = [
             {
-                let (me, pad, done) = (self.clone(), pad.clone(), done.clone());
-                std::thread::spawn(move || me.output_loop(&pad, &done))
+                let (me, pad, done, refused) = (self.clone(), pad.clone(), done.clone(), refused.clone());
+                std::thread::spawn(move || me.output_loop(&pad, &done, &refused))
             },
             {
                 // Отдельный поток: подключение через USBip не должно задерживать чтение.
@@ -272,20 +276,25 @@ impl Shared {
         ];
         let mut buf = vec![0u8; pad.input_len.max(78)];
         let mut fresh = Instant::now();
+        let mut heard = Instant::now();
         let mut asked = Instant::now();
         let mut mouse = Mouse::default();
         let start = Instant::now();
         while !self.stopping() {
             match pad.read(&mut buf, Duration::from_millis(100)) {
-                Ok(0) => {
-                    if fresh.elapsed() > STALE {
-                        touch::send(&mouse.stop());
-                        self.apply(PadState::default(), pad.link);
-                    }
-                }
                 Ok(n) => {
+                    if n > 0 {
+                        heard = Instant::now();
+                    } else if heard.elapsed() > DEAD && refused.load(Ordering::Relaxed) {
+                        log("геймпад не отвечает, ищу заново");
+                        break;
+                    }
                     // Геймпад остался в кратком режиме без заряда: просим полный ещё раз.
-                    if pad.link == Link::Bluetooth && buf[0] == 0x01 && asked.elapsed() > Duration::from_secs(1) {
+                    if n > 0
+                        && pad.link == Link::Bluetooth
+                        && buf[0] == 0x01
+                        && asked.elapsed() > Duration::from_secs(1)
+                    {
                         asked = Instant::now();
                         pad.enable_full_reports();
                     }
@@ -302,6 +311,10 @@ impl Shared {
                             None => mouse.stop(),
                         });
                         self.apply(s, pad.link);
+                    } else if fresh.elapsed() > STALE {
+                        // Отчётов нет или в них пусто (адаптер без геймпада): отпускаем всё.
+                        touch::send(&mouse.stop());
+                        self.apply(PadState::default(), pad.link);
                     }
                 }
                 Err(e) => {
@@ -357,7 +370,7 @@ impl Shared {
         (Output { big, small, rgb: c.led(now) }, next)
     }
 
-    fn output_loop(&self, pad: &hid::Pad, done: &AtomicBool) {
+    fn output_loop(&self, pad: &hid::Pad, done: &AtomicBool, refused: &AtomicBool) {
         if let Some(r) = pad.proto.greeting() {
             let _ = pad.write(&r);
         }
@@ -369,8 +382,10 @@ impl Shared {
                 next = next.min(wait);
             } else if pad.write(&pad.proto.output(o)).is_ok() {
                 sent = Some((o, Instant::now()));
+                refused.store(false, Ordering::Relaxed);
                 lock(&self.status).motors = (o.big, o.small);
             } else {
+                refused.store(true, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(200));
             }
             self.wake.wait(next.max(Duration::from_millis(1)));

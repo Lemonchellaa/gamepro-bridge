@@ -234,6 +234,13 @@ Click the label to the right of the gamepad name and check that USBip is install
 </details>
 
 <details>
+<summary><b>The gamepad went silent after I pressed PS</b></summary>
+
+The PS button acts as the Xbox button and opens the Windows Game Bar. While the bar is open, Windows may keep button presses from other apps, Stickmorph included. Close the bar with Win+G. To stop it from opening, turn off opening it with a controller in Settings → Gaming → Game Bar.
+
+</details>
+
+<details>
 <summary><b>The cursor moves while I play</b></summary>
 
 Open the “Touchpad” tile and turn off “Mouse”.

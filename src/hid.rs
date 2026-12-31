@@ -2,7 +2,7 @@
 
 use crate::ds4::Link;
 use crate::hidhide::is_pad;
-use crate::model::{Model, PadInfo, Protocol, PIDS, SONY};
+use crate::model::{Model, PadInfo, Protocol, DONGLE, PIDS, SONY};
 use crate::run::lock;
 use std::io;
 use std::ptr::{null, null_mut};
@@ -96,12 +96,18 @@ pub fn connected() -> Vec<String> {
 
 /// `Ok(None)` — геймпада нет; `PermissionDenied` — его закрыл HidHide.
 pub fn find() -> io::Result<Option<Pad>> {
+    first(&candidate_paths(), open)
+}
+
+/// Первый открывшийся геймпад. Отказ другого устройства Sony (клавиатура, пульт, кнопки наушников)
+/// ничего не значит: иначе программа жаловалась бы на занятый геймпад, которого нет.
+fn first<T>(paths: &[String], mut open: impl FnMut(&str) -> io::Result<Option<T>>) -> io::Result<Option<T>> {
     let mut denied = None;
-    for path in candidate_paths() {
-        match open(&path) {
+    for path in paths {
+        match open(path) {
             Ok(Some(pad)) => return Ok(Some(pad)),
-            Ok(None) => {}
-            Err(e) => denied = Some(e),
+            Err(e) if is_pad(path) => denied = Some(e),
+            _ => {}
         }
     }
     denied.map_or(Ok(None), Err)
@@ -175,6 +181,7 @@ impl Pad {
             self.feature(0xA3, 49).map(|b| format!("{:04x}, hw {:04x}", word(&b, 41), word(&b, 35)))
         };
         self.proto = Protocol::new(self.link, model.is_dualsense(), new_rumble);
+        self.proto.dongle = pid == DONGLE;
         let details = format!(
             "{SONY:04x}:{pid:04x} {:?}, {:?}, fw {}, reports {}/{}/{}",
             self.link,
@@ -311,6 +318,19 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_sony_devices_are_not_a_busy_gamepad() {
+        let denied = || Err::<Option<u8>, _>(io::ErrorKind::PermissionDenied.into());
+        let headset =
+            r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0cd3&col01#9&1&0&0000#{x}".to_string();
+        let pad = r"\\?\hid#vid_054c&pid_09cc&mi_03#8&22a46cbf&0&0000#{x}".to_string();
+        assert!(matches!(first(std::slice::from_ref(&headset), |_| denied()), Ok(None)));
+        let both = [pad, headset];
+        assert_eq!(first(&both, |_| denied()).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        // Один закрыт, другой открылся: работаем с ним.
+        assert_eq!(first(&both, |p| if is_pad(p) { Ok(Some(1)) } else { denied() }).unwrap(), Some(1));
+    }
 
     #[test]
     fn device_names_match_hidhide() {

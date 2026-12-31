@@ -1,6 +1,7 @@
 //! Поддельный геймпад по USB: проверяет весь путь программы без настоящего.
-//! `fakepad dualsense | old | edge | ds4 | copy` — Windows видит геймпад, программа читает его кнопки,
+//! `fakepad dualsense | old | edge | ds4 | dongle | copy` — Windows видит геймпад, программа читает его кнопки,
 //! создаёт Xbox 360, а вибрация и цвет возвращаются на подделку.
+//! Второе слово `ps` — нажать и PS (откроется игровая панель Windows), `hide` — проверить скрытие от игр.
 //! `old` — DualSense со старой прошивкой, `copy` — копия DualShock 4 с придуманным адресом.
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stickmorph::ds4::{Btn, Link};
 use stickmorph::engine::{Engine, Status};
-use stickmorph::model::Model;
+use stickmorph::model::{Model, DONGLE};
 use stickmorph::usbip::*;
 use stickmorph::{config::Config, run::lock};
 use windows_sys::Win32::UI::Input::XboxController::*;
@@ -32,6 +33,8 @@ struct State {
     got: Vec<(Instant, Vec<u8>)>,
     pending: VecDeque<(u32, usize)>,
     socket: Option<TcpStream>,
+    /// Отчёты не идут, запись не проходит: так ведёт себя геймпад, который драйвер убрал не до конца.
+    dead: bool,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -171,6 +174,9 @@ fn serve(kind: Kind, mut s: TcpStream, shared: Shared) -> std::io::Result<()> {
         // Как настоящий: отчёт каждые 4 мс, даже если ничего не изменилось.
         std::thread::sleep(Duration::from_millis(4));
         let mut st = lock(&sender);
+        if st.dead {
+            continue;
+        }
         let Some((seq, len)) = st.pending.pop_front() else { continue };
         let r = st.report.clone();
         let n = r.len().min(len);
@@ -201,6 +207,7 @@ fn serve(kind: Kind, mut s: TcpStream, shared: Shared) -> std::io::Result<()> {
                 st.pending.push_back((seq, len));
                 continue;
             }
+            _ if st.dead => ret_submit(seq, EPIPE, 0, &[]),
             _ => {
                 st.got.push((Instant::now(), data));
                 ret_submit(seq, 0, len, &[])
@@ -214,6 +221,17 @@ fn xinput(i: u32) -> Option<XINPUT_GAMEPAD> {
     unsafe {
         let mut s: XINPUT_STATE = std::mem::zeroed();
         (XInputGetState(i, &mut s) == 0).then_some(s.Gamepad)
+    }
+}
+
+/// Запущена ли сама программа: у неё есть общее событие «показать окно».
+fn app_running() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, PROCESS_SYNCHRONIZE};
+    let name: Vec<u16> = "Local\\GameProBridge.Show\0".encode_utf16().collect();
+    unsafe {
+        let h = OpenEventW(PROCESS_SYNCHRONIZE, 0, name.as_ptr());
+        !h.is_null() && CloseHandle(h) != 0
     }
 }
 
@@ -283,10 +301,11 @@ fn main() -> anyhow::Result<()> {
         Some("old") => Kind { model: Model::DualSense, pid: 0x0CE6, out: 48, firmware: 0x0110, address: sony },
         Some("edge") => Kind { model: Model::DualSenseEdge, pid: 0x0DF2, out: 64, firmware: 0x0100, address: sony },
         Some("ds4") => Kind { model: Model::DualShock4, pid: 0x05C4, out: 32, firmware: 0x0100, address: sony },
+        Some("dongle") => Kind { model: Model::DualShock4, pid: DONGLE, out: 32, firmware: 0x0100, address: sony },
         Some("copy") => {
             Kind { model: Model::Gps13b, pid: 0x05C4, out: 32, firmware: 0xA007, address: [1, 2, 3, 4, 5, 0x8A] }
         }
-        _ => anyhow::bail!("fakepad dualsense | old | edge | ds4 | copy"),
+        _ => anyhow::bail!("fakepad dualsense | old | edge | ds4 | dongle | copy"),
     };
     let (start, rest) = (Instant::now(), [128u8; 4]);
     let shared: Shared = Default::default();
@@ -308,8 +327,12 @@ fn main() -> anyhow::Result<()> {
     // Мышь выключена: подделка не должна двигать курсор.
     let cfg = Config { touch_mouse: false, ..Default::default() };
     let (color, mut engine) = (cfg.led(Default::default()), Engine::start(cfg));
-    let st: Status =
-        wait("геймпад в программе", || Some(engine.status()).filter(|s| s.state.battery.is_some()))?;
+    let st =
+        wait("геймпад в программе", || Some(engine.status()).filter(|s| s.state.battery.is_some()));
+    if st.is_err() && engine.status().pad.is_some() {
+        println!("геймпад найден, но Windows не отдаёт отчёты: не открыта ли игровая панель (Win+G)?");
+    }
+    let st: Status = st?;
     let info = st.pad.clone().unwrap();
     println!("{}", info.details);
     let mut bad = 0;
@@ -348,7 +371,14 @@ fn main() -> anyhow::Result<()> {
         }
     }
     check(&format!("14 кнопок, до {slowest} мс, ошибки: {wrong:?}"), wrong.is_empty());
-    for b in [Btn::Ps, Btn::Touch] {
+    // Запущенный рядом Stickmorph тоже видит подделку и щёлкнул бы мышью там, где стоит курсор.
+    let alone = !app_running();
+    if !alone {
+        println!("—   тачпад не нажимаю: запущен Stickmorph");
+    }
+    // PS открывает игровую панель Windows, а при ней отчёты геймпада другим программам не приходят.
+    let ps = std::env::args().any(|a| a == "ps");
+    for b in [Btn::Ps, Btn::Touch].into_iter().filter(|b| if *b == Btn::Ps { ps } else { alone }) {
         lock(&shared).report = kind.report(Some(b), rest, [0; 2]);
         check(&format!("{b:?} видна программе"), soon(|| engine.status().state.value(b) == 255).is_some());
     }
@@ -358,6 +388,21 @@ fn main() -> anyhow::Result<()> {
         far.iter().all(|v| *v > 20000) && (g.bLeftTrigger, g.bRightTrigger) == (90, 255)
     };
     check("стики и курки", soon(|| xinput(slot).is_some_and(moved)).is_some());
+
+    if kind.pid == DONGLE {
+        // Геймпад выключили с зажатыми кнопками: адаптер шлёт отчёты дальше, но в них мусор.
+        let mut empty = vec![0u8; 64];
+        (empty[0], empty[31]) = (1, 0x04);
+        lock(&shared).report = empty;
+        let idle = |g: XINPUT_GAMEPAD| {
+            let axes = [g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY];
+            (g.wButtons, g.bLeftTrigger, g.bRightTrigger, axes) == (0, 0, 0, [0; 4])
+        };
+        std::thread::sleep(Duration::from_millis(400));
+        check("пустой адаптер отпускает всё", soon(|| xinput(slot).is_some_and(idle)).is_some());
+        std::thread::sleep(Duration::from_millis(300));
+        check("и ничего не нажимает потом", xinput(slot).is_some_and(idle));
+    }
 
     // Где в отчёте моторы (малый, большой) и цвет.
     let (motors, light) = if kind.dualsense() { (3, 45) } else { (4, 6) };
@@ -382,6 +427,15 @@ fn main() -> anyhow::Result<()> {
         check(&format!("вибрация {}/{}, {ms:?} мс", want[1], want[0]), ms.is_some());
         std::thread::sleep(Duration::from_millis(100));
     }
+    lock(&shared).dead = true;
+    let left = wait("закрытие молчащего", || engine.status().link.is_none().then_some(()));
+    check("молчащий геймпад закрыт", left.is_ok());
+    let mut r = kind.report(Some(Btn::Cross), rest, [0; 2]);
+    std::mem::swap(&mut lock(&shared).report, &mut r);
+    lock(&shared).dead = false;
+    let back = wait("возвращение", || xinput(slot).filter(|g| g.wButtons == XINPUT_GAMEPAD_A));
+    check("ожил и снова нажимает", back.is_ok());
+    lock(&shared).report = kind.report(None, rest, [0; 2]);
     if std::env::args().nth(2).as_deref() == Some("hide") {
         hiding(&mut engine, &mut check)?;
     }

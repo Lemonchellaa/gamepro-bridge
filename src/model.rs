@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 pub const SONY: u16 = 0x054C;
-const DONGLE: u16 = 0x0BA0;
+pub const DONGLE: u16 = 0x0BA0;
 const DUALSENSE: u16 = 0x0CE6;
 const EDGE: u16 = 0x0DF2;
 pub const PIDS: [u16; 5] = [0x05C4, 0x09CC, DONGLE, DUALSENSE, EDGE];
@@ -107,15 +107,20 @@ pub struct Protocol {
     pub link: Link,
     pub dualsense: bool,
     pub new_rumble: bool,
+    /// Беспроводной адаптер Sony: шлёт отчёты, даже когда геймпад выключен.
+    pub dongle: bool,
     seq: AtomicU8,
 }
 
 impl Protocol {
     pub fn new(link: Link, dualsense: bool, new_rumble: bool) -> Self {
-        Self { link, dualsense, new_rumble, seq: AtomicU8::new(0) }
+        Self { link, dualsense, new_rumble, dongle: false, seq: AtomicU8::new(0) }
     }
 
     pub fn parse(&self, r: &[u8]) -> Option<PadState> {
+        if self.dongle && r.get(31).is_some_and(|b| b & 0x04 != 0) {
+            return None; // к адаптеру никто не подключён, в отчёте мусор
+        }
         if self.dualsense {
             ds5::parse_input(self.link, r)
         } else {
@@ -173,6 +178,20 @@ mod tests {
         let url = info.report_url(info.model);
         assert!(url.starts_with("https://github.com/") && url.is_ascii() && !url.contains(' '), "{url}");
         assert!(url.contains("&title=DualSense&details=Stickmorph%20"), "{url}");
+    }
+
+    #[test]
+    fn empty_dongle_presses_nothing() {
+        let mut p = Protocol::new(Link::Usb, false, false);
+        let mut r = [0u8; 64];
+        r[0] = 1;
+        r[31] = 0x04;
+        // У обычного геймпада этот бит ничего не значит.
+        assert!(p.parse(&r).is_some());
+        p.dongle = true;
+        assert!(p.parse(&r).is_none());
+        r[31] = 0;
+        assert!(p.parse(&r).is_some());
     }
 
     #[test]
