@@ -83,6 +83,10 @@ GitHub до минуты отдаёт прежний список релизов
 powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Notes docs\releases\0.6.0.md
 ```
 
+### Сборка на GitHub
+
+`.github/workflows/build.yml` на чистой Windows проверяет форматирование, clippy и тесты и собирает те же два файла, что и `tools/release.ps1`: `Stickmorph.exe` и его копию `GameProBridge.exe`. Он запускается для pull request и для `main`, когда меняется код, или кнопкой «Run workflow» на вкладке Actions. Файлы лежат в артефакте запуска, контрольные суммы написаны в его сводке. Тег и релиз он не создаёт.
+
 ## Страница-инструкция
 
 `node site/build.mjs [папка]` собирает https://lemonchellaa.github.io/stickmorph/ на трёх языках. Готовые файлы лежат в ветке `gh-pages`.

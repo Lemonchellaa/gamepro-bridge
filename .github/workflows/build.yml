@@ -1,0 +1,84 @@
+# Проверки и сборка на чистой Windows. Тег и релиз не создаёт: готовые файлы лежат в артефакте запуска.
+name: Сборка
+
+on:
+  pull_request:
+    paths: &code
+      - 'src/**'
+      - 'examples/**'
+      - 'assets/**'
+      - 'Cargo.*'
+      - '.cargo/**'
+      - 'rustfmt.toml'
+      - '.github/workflows/build.yml'
+  push:
+    branches: [main]
+    paths: *code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy --no-self-update
+
+      - name: Форматирование
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Тесты
+        run: cargo test --locked
+
+      - name: Сборка
+        run: cargo build --release --locked
+
+      # Версии до 0.9.0 ищут обновление под прежним именем, как и в tools/release.ps1.
+      - name: Файлы выпуска
+        id: files
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          New-Item dist -ItemType Directory -Force | Out-Null
+          Copy-Item target/release/Stickmorph.exe dist/Stickmorph.exe
+          Copy-Item target/release/Stickmorph.exe dist/GameProBridge.exe
+
+          # В чистой Windows библиотек Visual C++ нет: программа не должна от них зависеть.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1).FullName
+          $deps = & $dumpbin /nologo /dependents dist/Stickmorph.exe
+          if ($LASTEXITCODE) { throw 'dumpbin не прочитал файл.' }
+          $deps
+          if (-not ($deps -match 'KERNEL32')) { throw 'Список библиотек пуст, проверка не сработала.' }
+          if ($deps -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw 'Файл зависит от библиотек Visual C++.' }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "### Stickmorph $version" >> $env:GITHUB_STEP_SUMMARY
+          Get-ChildItem dist | ForEach-Object {
+            $line = "- ``$($_.Name)``: $($_.Length) байт, SHA-256 ``$((Get-FileHash $_).Hash.ToLower())``"
+            $line; $line >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Stickmorph-${{ steps.files.outputs.version }}
+          path: dist/
+          if-no-files-found: error
