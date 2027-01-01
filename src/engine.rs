@@ -26,6 +26,8 @@ const STALE: Duration = Duration::from_millis(500);
 /// Столько без единого отчёта и с неудачной записью — геймпада уже нет, хотя Windows о нём не сообщила.
 /// Пока он открыт, она не уберёт его и не подключит следующий.
 const DEAD: Duration = Duration::from_secs(3);
+/// Как часто пустой адаптер Sony проверяет, не подключён ли геймпад иначе.
+const DONGLE_LOOK: Duration = Duration::from_secs(2);
 /// Как часто повторять запуск HidHideCLI и подключение USBip после неудачи.
 const RETRY: Duration = Duration::from_secs(10);
 const HIDE_RETRY: Duration = Duration::from_secs(30);
@@ -154,6 +156,7 @@ impl Shared {
     fn work(self: Arc<Self>) {
         let mut lost: Option<Instant> = None;
         let mut allowed: Option<Instant> = None;
+        let mut last_pad = String::new();
         while !self.stopping() {
             let found = match hid::find() {
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
@@ -173,6 +176,11 @@ impl Shared {
             match found {
                 Ok(Some(pad)) => {
                     lost = None;
+                    if pad.path != last_pad {
+                        // Заряд прежнего геймпада к этому не относится.
+                        *lock(&self.battery) = Battery::default();
+                        last_pad.clone_from(&pad.path);
+                    }
                     lock(&self.status).error = None;
                     log(&format!("геймпад подключён: {}", pad.info.details));
                     lock(&self.status).pad = Some(Arc::new(pad.info.clone()));
@@ -233,6 +241,12 @@ impl Shared {
             return;
         }
         match hidhide::hide(&now) {
+            // Пока прятали, скрытие выключили: возвращаем как просили.
+            Ok(()) if !lock(&self.cfg).hide_pad => {
+                if let Err(e) = hidhide::show() {
+                    log(&format!("геймпад остался скрыт: {e:#}"));
+                }
+            }
             Ok(()) => {
                 log(&format!("скрыто от игр геймпадов: {}", now.len()));
                 *known = now;
@@ -278,6 +292,7 @@ impl Shared {
         let mut fresh = Instant::now();
         let mut heard = Instant::now();
         let mut asked = Instant::now();
+        let mut looked = Instant::now();
         let mut mouse = Mouse::default();
         let start = Instant::now();
         while !self.stopping() {
@@ -315,6 +330,13 @@ impl Shared {
                         // Отчётов нет или в них пусто (адаптер без геймпада): отпускаем всё.
                         touch::send(&mouse.stop());
                         self.apply(PadState::default(), pad.link);
+                        if pad.proto.dongle && looked.elapsed() > DONGLE_LOOK {
+                            looked = Instant::now();
+                            if hid::besides_dongle() {
+                                log("адаптер пуст, перехожу на другой геймпад");
+                                break;
+                            }
+                        }
                     }
                 }
                 Err(e) => {

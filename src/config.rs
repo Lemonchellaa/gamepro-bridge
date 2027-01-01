@@ -181,9 +181,11 @@ impl Config {
 
     /// Повреждённый файл сохраняется рядом как config.bad.json, настройки берутся по умолчанию.
     pub fn load(path: &Path) -> Self {
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Ok(data) = std::fs::read(path) else {
             return Self::default();
         };
+        // Файл в другой кодировке тоже повреждённый, а не отсутствующий: его нужно сохранить.
+        let text = String::from_utf8_lossy(&data);
         // Блокнот может добавить метку BOM.
         let mut c = Self::parse(text.trim_start_matches('\u{feff}')).unwrap_or_else(|| {
             let _ = std::fs::rename(path, path.with_extension("bad.json"));
@@ -206,7 +208,14 @@ impl Config {
             return None;
         };
         let mut good = serde_json::Map::new();
-        for (k, v) in fields {
+        for (k, mut v) in fields {
+            // Из-за одной непонятной кнопки не теряем остальные переназначения.
+            if let ("remap", Some(keys)) = (k.as_str(), v.as_object_mut()) {
+                keys.retain(|b, t| {
+                    let one = serde_json::Map::from_iter([(b.clone(), t.clone())]);
+                    serde_json::from_value::<BTreeMap<Btn, Target>>(one.into()).is_ok()
+                });
+            }
             let one = serde_json::Map::from_iter([(k.clone(), v.clone())]);
             if serde_json::from_value::<Self>(one.into()).is_ok() {
                 good.insert(k, v);
@@ -351,5 +360,25 @@ mod tests {
         std::fs::write(&p, "{oops").unwrap();
         assert_eq!(Config::load(&p), Config::default());
         assert!(dir.join("config.bad.json").exists());
+    }
+
+    #[test]
+    fn one_bad_button_does_not_lose_the_rest() {
+        let c = Config::parse(r#"{"remap": {"Touch": "Back", "Cross": "Turbo", "Paddle": "A"}, "deadzone": 12}"#);
+        let mut want = Config { deadzone: 12, ..Default::default() };
+        want.set_target(Btn::Touch, Target::Back);
+        assert_eq!(c, Some(want));
+    }
+
+    #[test]
+    fn file_in_another_encoding_is_kept() {
+        let dir = std::env::temp_dir().join(format!("stickmorph-enc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
+        let utf16: Vec<u8> = "\u{feff}{\"deadzone\": 12}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&p, &utf16).unwrap();
+        assert_eq!(Config::load(&p), Config::default());
+        assert_eq!(std::fs::read(dir.join("config.bad.json")).unwrap_or_default(), utf16);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

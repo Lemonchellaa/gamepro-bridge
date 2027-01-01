@@ -1,10 +1,16 @@
 //! Один экземпляр, показ окна, автозапуск.
 
 use std::path::Path;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 use stickmorph::log::log;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Graphics::Dwm::*;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -32,18 +38,36 @@ impl ShowEvent {
     }
 }
 
-fn show_event() -> (HANDLE, bool) {
+/// Прежнее имя программы: с ним версии до 0.9.0 и новая не запустятся вместе.
+const SHOW_EVENT: &str = "Local\\GameProBridge.Show";
+/// Событие доступно пользователю, администраторам и системе: иначе обычный запуск не видит копию,
+/// запущенную от имени администратора, и рядом начинает работать вторая.
+const SHOW_ACCESS: &str = "D:(A;;0x1F0003;;;IU)(A;;0x1F0003;;;BA)(A;;0x1F0003;;;SY)";
+
+/// Событие и код Windows: `ERROR_ALREADY_EXISTS`, если оно уже было.
+fn event(name: &str, access: &str) -> (HANDLE, u32) {
     unsafe {
-        // Прежнее имя программы: с ним версии до 0.9.0 и новая не запустятся вместе.
-        let h = CreateEventW(null(), 0, 0, wide("Local\\GameProBridge.Show").as_ptr());
-        (h, GetLastError() == ERROR_ALREADY_EXISTS)
+        let mut sd = std::ptr::null_mut();
+        let access = wide(access);
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(access.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut());
+        let size = size_of::<SECURITY_ATTRIBUTES>() as u32;
+        let sa = SECURITY_ATTRIBUTES { nLength: size, lpSecurityDescriptor: sd, bInheritHandle: 0 };
+        let h = CreateEventW(&sa, 0, 0, wide(name).as_ptr());
+        let code = GetLastError();
+        LocalFree(sd);
+        (h, code)
     }
+}
+
+/// Запущена ли программа. Закрытое для нас событие тоже значит, что да: так бывает у прежних версий.
+fn running(code: u32) -> bool {
+    matches!(code, ERROR_ALREADY_EXISTS | ERROR_ACCESS_DENIED)
 }
 
 /// `None` — программа уже запущена, её попросили показать окно.
 pub fn first_instance() -> Option<ShowEvent> {
-    let (h, exists) = show_event();
-    if exists {
+    let (h, code) = event(SHOW_EVENT, SHOW_ACCESS);
+    if running(code) {
         unsafe {
             AllowSetForegroundWindow(ASFW_ANY);
             SetEvent(h);
@@ -54,7 +78,7 @@ pub fn first_instance() -> Option<ShowEvent> {
 }
 
 pub fn request_show() {
-    let (h, _) = show_event();
+    let (h, _) = event(SHOW_EVENT, SHOW_ACCESS);
     unsafe {
         SetEvent(h);
         CloseHandle(h);
@@ -96,22 +120,44 @@ fn autostart_command() -> std::io::Result<String> {
     Ok(format!("\"{}\" {TRAY_ARG}", stickmorph::run::my_exe()?.display()))
 }
 
-/// Включён ли автозапуск именно этого файла: запись на старый путь не считается.
+fn user() -> RegKey {
+    RegKey::predef(HKEY_CURRENT_USER)
+}
+
+/// Включён ли автозапуск именно этого файла: запись на старый путь не считается,
+/// выключенная в диспетчере задач тоже.
 pub fn autostart() -> bool {
-    let saved = RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME));
-    matches!((saved, autostart_command()), (Ok(a), Ok(b)) if a.eq_ignore_ascii_case(&b))
+    autostart_in(&user())
+}
+
+fn autostart_in(user: &RegKey) -> bool {
+    let saved = user.open_subkey(RUN_KEY).and_then(|k| k.get_value::<String, _>(RUN_NAME));
+    // Нечётный первый байт — выключено в диспетчере задач или параметрах Windows.
+    let state = user.open_subkey(APPROVED_KEY).and_then(|k| k.get_raw_value(RUN_NAME));
+    let off = state.is_ok_and(|v| v.bytes.first().is_some_and(|b| b & 1 != 0));
+    !off && matches!((saved, autostart_command()), (Ok(a), Ok(b)) if a.eq_ignore_ascii_case(&b))
 }
 
 pub fn set_autostart(on: bool) -> std::io::Result<()> {
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
-    if on {
-        key.set_value(RUN_NAME, &autostart_command()?)
-    } else {
-        match key.delete_value(RUN_NAME) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            r => r,
-        }
+    set_autostart_in(&user(), on)
+}
+
+fn set_autostart_in(user: &RegKey, on: bool) -> std::io::Result<()> {
+    let gone = |r: std::io::Result<()>| match r {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    };
+    if !on {
+        let (key, _) = user.create_subkey(RUN_KEY)?;
+        return gone(key.delete_value(RUN_NAME));
     }
+    write_autostart(user)?;
+    // Иначе запрет из диспетчера задач остался бы в силе.
+    gone(user.open_subkey_with_flags(APPROVED_KEY, KEY_WRITE).and_then(|k| k.delete_value(RUN_NAME)))
+}
+
+fn write_autostart(user: &RegKey) -> std::io::Result<()> {
+    user.create_subkey(RUN_KEY)?.0.set_value(RUN_NAME, &autostart_command()?)
 }
 
 /// Наша ли это запись автозапуска: ведёт на этот файл или на уже переименованный прежний.
@@ -122,7 +168,7 @@ fn ours(command: &str, exe: &Path) -> bool {
 
 /// Переносит автозапуск, включённый под прежним названием. Выключенный в диспетчере задач остаётся выключенным.
 pub fn move_autostart() {
-    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let user = user();
     let Ok(run) = user.open_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE) else {
         return;
     };
@@ -138,7 +184,7 @@ pub fn move_autostart() {
             let _ = approved.delete_value(OLD_RUN_NAME);
         }
     }
-    match set_autostart(true).and_then(|()| run.delete_value(OLD_RUN_NAME)) {
+    match write_autostart(&user).and_then(|()| run.delete_value(OLD_RUN_NAME)) {
         Ok(()) => log("автозапуск перенесён на новое название"),
         Err(e) => log(&format!("автозапуск не перенесён: {e}")),
     }
@@ -193,6 +239,45 @@ pub fn animations() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_run_by_administrator_counts_as_running() {
+        let name = format!("Local\\Stickmorph.Test.{}", std::process::id());
+        // Сюда нельзя никому: таким обычная копия видит событие программы, запущенной администратором.
+        let (closed, code) = event(&format!("{name}.closed"), "D:(D;;GA;;;WD)");
+        assert!(!closed.is_null() && !running(code));
+        let (h, code) = event(&format!("{name}.closed"), SHOW_ACCESS);
+        assert!(h.is_null() && running(code), "{code}");
+        // А наше событие видно, и повторный запуск его находит.
+        let (first, code) = event(&name, SHOW_ACCESS);
+        assert!(!first.is_null() && !running(code));
+        let (second, code) = event(&name, SHOW_ACCESS);
+        assert!(!second.is_null() && running(code));
+        for h in [closed, first, second] {
+            unsafe { CloseHandle(h) };
+        }
+    }
+
+    #[test]
+    fn autostart_respects_task_manager_and_can_be_turned_back_on() {
+        // Своя ветка реестра: настоящий автозапуск проверка не трогает.
+        let path = format!(r"Software\StickmorphTest{}", std::process::id());
+        let (root, _) = user().create_subkey(&path).unwrap();
+        set_autostart_in(&root, true).unwrap();
+        assert!(autostart_in(&root));
+        let (approved, _) = root.create_subkey(APPROVED_KEY).unwrap();
+        let state = |b: u8| winreg::RegValue { vtype: winreg::enums::REG_BINARY, bytes: vec![b, 0, 0, 0] };
+        approved.set_raw_value(RUN_NAME, &state(2)).unwrap();
+        assert!(autostart_in(&root));
+        approved.set_raw_value(RUN_NAME, &state(3)).unwrap();
+        let seen_off = !autostart_in(&root);
+        set_autostart_in(&root, true).unwrap();
+        let back_on = autostart_in(&root) && approved.get_raw_value(RUN_NAME).is_err();
+        set_autostart_in(&root, false).unwrap();
+        let off = !autostart_in(&root);
+        user().delete_subkey_all(&path).unwrap();
+        assert!(seen_off && back_on && off, "{seen_off} {back_on} {off}");
+    }
 
     #[test]
     fn old_autostart_is_recognized() {

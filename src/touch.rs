@@ -65,6 +65,7 @@ impl Mouse {
         } else if !(pressed && r.press) {
             self.release(&mut out);
         }
+        self.clicked |= pressed; // нажатие, отданное кнопке Xbox, тоже не касание
 
         // Сдвиг пальцев, которые были на тачпаде и в прошлый раз.
         let moved: Vec<(f32, f32)> = touch
@@ -234,6 +235,10 @@ mod tests {
         // Нажатие уже сработало, касание второй раз не щёлкает.
         assert_eq!(m.step([None; 2], false, RULES, 50, 10.0), [Left(false)]);
         // Нажатие отдано кнопке Xbox: мышь не щёлкает.
-        assert_eq!(Mouse::default().step(at, true, Rules { press: false, ..RULES }, 0, 10.0), []);
+        let xbox = Rules { press: false, ..RULES };
+        let mut m = Mouse::default();
+        assert_eq!(m.step(at, true, xbox, 0, 10.0), []);
+        // И после быстрого нажатия не принимает его за касание.
+        assert_eq!(m.step([None; 2], false, xbox, 50, 10.0), []);
     }
 }

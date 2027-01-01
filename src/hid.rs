@@ -96,7 +96,23 @@ pub fn connected() -> Vec<String> {
 
 /// `Ok(None)` — геймпада нет; `PermissionDenied` — его закрыл HidHide.
 pub fn find() -> io::Result<Option<Pad>> {
-    first(&candidate_paths(), open)
+    first(&dongle_last(candidate_paths()), open)
+}
+
+fn is_dongle(path: &str) -> bool {
+    path.contains(&format!("pid_{DONGLE:04x}"))
+}
+
+/// Адаптер Sony виден и без геймпада, поэтому сам геймпад важнее.
+fn dongle_last(mut paths: Vec<String>) -> Vec<String> {
+    paths.sort_by_key(|p| is_dongle(p));
+    paths
+}
+
+/// Есть ли доступный геймпад, подключённый не через адаптер Sony.
+pub fn besides_dongle() -> bool {
+    let paths: Vec<String> = candidate_paths().into_iter().filter(|p| !is_dongle(p)).collect();
+    matches!(first(&paths, open), Ok(Some(_)))
 }
 
 /// Первый открывшийся геймпад. Отказ другого устройства Sony (клавиатура, пульт, кнопки наушников)
@@ -330,6 +346,13 @@ mod tests {
         assert_eq!(first(&both, |_| denied()).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         // Один закрыт, другой открылся: работаем с ним.
         assert_eq!(first(&both, |p| if is_pad(p) { Ok(Some(1)) } else { denied() }).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn dongle_does_not_hide_a_real_gamepad() {
+        let path = |pid: &str| format!(r"\\?\hid#vid_054c&pid_{pid}&mi_03#8&1&0&0000#{{x}}");
+        let paths = dongle_last(vec![path("0ba0"), path("09cc"), path("0ce6")]);
+        assert_eq!(paths, [path("09cc"), path("0ce6"), path("0ba0")]);
     }
 
     #[test]

@@ -377,6 +377,12 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // Окно закрыли, пока HidHide ещё работал: выбор не теряем, движок доведёт его до конца.
+        if self.hiding_wanted && !matches!(self.shared.setup.hiding(), Hiding::Failed(_)) {
+            self.cfg.hide_pad = true;
+            lock(&self.shared.engine).set_config(&self.cfg);
+            self.unsaved = true;
+        }
         if self.unsaved {
             self.save();
         }
