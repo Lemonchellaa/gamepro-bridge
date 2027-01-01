@@ -244,9 +244,18 @@ impl Updater {
             if matches!(*p, Phase::Winget | Phase::Checking | Phase::Downloading(_) | Phase::Restarting) {
                 return;
             }
-            std::mem::replace(&mut *p, Phase::Checking)
+            let before = p.clone();
+            // Фоновая проверка не убирает с экрана уже найденное обновление.
+            if manual || !matches!(before, Phase::Available(_) | Phase::Failed(_, Some(_))) {
+                *p = Phase::Checking;
+            }
+            before
         };
-        let next = match latest() {
+        self.checked(latest(), manual, before);
+    }
+
+    fn checked(&self, found: Result<Release>, manual: bool, before: Phase) {
+        let next = match found {
             Ok(r) if is_newer(&r.version, version()) => {
                 log(&format!("обновления: доступна версия {}", r.version));
                 Phase::Available(r)
@@ -256,7 +265,11 @@ impl Updater {
             // Фоновая неудача (например, нет сети) не должна прятать уже найденное обновление.
             Err(_) => before,
         };
-        *lock(&self.phase) = next;
+        let mut p = lock(&self.phase);
+        // Пока проверяли, обновление могли начать ставить.
+        if !matches!(*p, Phase::Downloading(_) | Phase::Restarting) {
+            *p = next;
+        }
     }
 
     /// Скачивает и проверяет обновление, затем зовёт `quit`: замена начнётся, когда программа выйдет.
@@ -446,6 +459,17 @@ mod tests {
         let u = Updater { phase: Mutex::new(Phase::Winget) };
         u.check(true);
         assert_eq!(u.phase(), Phase::Winget);
+    }
+
+    #[test]
+    fn check_does_not_interrupt_installation() {
+        let r = Release { version: "99.0.0".into(), ..Default::default() };
+        let u = Updater { phase: Mutex::new(Phase::Downloading(r.clone())) };
+        u.checked(Ok(r.clone()), false, Phase::Available(r.clone()));
+        assert_eq!(u.phase(), Phase::Downloading(r.clone()));
+        *lock(&u.phase) = Phase::Checking;
+        u.checked(Err(anyhow::anyhow!("нет сети")), false, Phase::Available(r.clone()));
+        assert_eq!(u.phase(), Phase::Available(r));
     }
 
     #[test]

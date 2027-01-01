@@ -217,6 +217,29 @@ fn serve(kind: Kind, mut s: TcpStream, shared: Shared) -> std::io::Result<()> {
     }
 }
 
+/// Подключает подделку к Windows.
+fn plug(kind: Kind) -> anyhow::Result<Shared> {
+    let shared: Shared = Default::default();
+    lock(&shared).report = kind.report(None, [128; 4], [0; 2]);
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let sh = shared.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let sh = sh.clone();
+            std::thread::spawn(move || serve(kind, s, sh));
+        }
+    });
+    attach_port(port)?;
+    Ok(shared)
+}
+
+fn unplug(shared: &Shared) {
+    if let Some(s) = lock(shared).socket.take() {
+        let _ = s.shutdown(Shutdown::Both);
+    }
+}
+
 fn xinput(i: u32) -> Option<XINPUT_GAMEPAD> {
     unsafe {
         let mut s: XINPUT_STATE = std::mem::zeroed();
@@ -308,20 +331,11 @@ fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!("fakepad dualsense | old | edge | ds4 | dongle | copy"),
     };
     let (start, rest) = (Instant::now(), [128u8; 4]);
-    let shared: Shared = Default::default();
-    lock(&shared).report = kind.report(None, rest, [0; 2]);
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    let sh = shared.clone();
-    std::thread::spawn(move || {
-        for s in listener.incoming().flatten() {
-            let sh = sh.clone();
-            std::thread::spawn(move || serve(kind, s, sh));
-        }
-    });
-    attach_port(port)?;
+    let shared = plug(kind)?;
     // Настоящий геймпад по Bluetooth не трогаем: у него путь записан иначе.
-    *lock(&stickmorph::hid::ONLY) = format!("vid_054c&pid_{:04x}", kind.pid);
+    // К адаптеру позже добавится второй геймпад, поэтому его номер не уточняем.
+    *lock(&stickmorph::hid::ONLY) =
+        if kind.pid == DONGLE { "vid_054c&pid_0".into() } else { format!("vid_054c&pid_{:04x}", kind.pid) };
 
     let before = [0, 1, 2, 3].map(|i| xinput(i).is_some());
     // Мышь выключена: подделка не должна двигать курсор.
@@ -402,6 +416,16 @@ fn main() -> anyhow::Result<()> {
         check("пустой адаптер отпускает всё", soon(|| xinput(slot).is_some_and(idle)).is_some());
         std::thread::sleep(Duration::from_millis(300));
         check("и ничего не нажимает потом", xinput(slot).is_some_and(idle));
+
+        // Адаптер всё ещё пуст, а по кабелю подключили другой геймпад: нужен он.
+        let wired = Kind { pid: 0x05C4, ..kind };
+        let second = plug(wired)?;
+        lock(&second).report = wired.report(Some(Btn::Cross), rest, [0; 2]);
+        let seen = wait("второй геймпад", || xinput(slot).filter(|g| g.wButtons == XINPUT_GAMEPAD_A));
+        check("пустой адаптер не мешает другому геймпаду", seen.is_ok());
+        unplug(&second);
+        let back = || engine.status().pad.filter(|p| p.details.contains("054c:0ba0"));
+        check("без него снова адаптер", wait("адаптер", back).is_ok());
     }
 
     // Где в отчёте моторы (малый, большой) и цвет.
@@ -445,9 +469,7 @@ fn main() -> anyhow::Result<()> {
             println!("{:>5} мс {:02x?}", t.duration_since(start).as_millis(), r);
         }
     }
-    if let Some(s) = lock(&shared).socket.take() {
-        let _ = s.shutdown(Shutdown::Both);
-    }
+    unplug(&shared);
     anyhow::ensure!(bad == 0, "ошибок: {bad}");
     println!("всё сошлось");
     Ok(())
