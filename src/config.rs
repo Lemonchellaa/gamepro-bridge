@@ -137,6 +137,8 @@ pub struct Config {
     pub model: Option<Model>,
     /// Прятать от игр каждый подключённый геймпад.
     pub hide_pad: bool,
+    /// Уведомлять о подключении и отключении геймпада.
+    pub notify: bool,
     /// Язык окна; `None` — как в Windows.
     pub lang: Option<Lang>,
 }
@@ -159,6 +161,7 @@ impl Default for Config {
             dark: None,
             model: None,
             hide_pad: false,
+            notify: true,
             lang: None,
         }
     }

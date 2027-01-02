@@ -8,7 +8,7 @@
 
 <a href="https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe"><img src="docs/images/download.png" height="54" alt="Скачать для Windows"></a>
 
-<sub>Windows 10 и 11. Бесплатно, один файл на 3,7 МБ.</sub>
+<sub>Windows 10 и 11. Бесплатно, один файл на 3,8 МБ.</sub>
 
 [![версия](https://img.shields.io/github/v/release/Lemonchellaa/stickmorph?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=4D8DFF)](https://github.com/Lemonchellaa/stickmorph/releases/latest)
 [![скачиваний](https://img.shields.io/github/downloads/Lemonchellaa/stickmorph/total?label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9&color=4FB35A)](https://github.com/Lemonchellaa/stickmorph/releases)
@@ -125,11 +125,20 @@
 
 </td>
 </tr>
+<tr>
+<td colspan="2" valign="top">
+
+<img src="docs/images/notify.png" alt="Уведомления о геймпаде">
+
+**Уведомления**<br>Геймпад подключился или отключился — в углу экрана появится карточка с его названием и зарядом, в цветах подсветки. Фокус у игры она не забирает. Выключить можно там же, где сведения о геймпаде: нажмите на его название.
+
+</td>
+</tr>
 </table>
 
 А ещё:
 
-- обрыв Bluetooth до 15 секунд игра не заметит, виртуальный геймпад остаётся на месте;
+- обрыв Bluetooth до 2 секунд игра не заметит, виртуальный геймпад остаётся на месте;
 - новые версии программа находит сама, ставит только с вашего согласия и возвращает прежнюю, если новая не запустилась;
 - светлая и тёмная темы, русский, украинский и английский языки, запуск вместе с Windows и работа из трея.
 

@@ -2,11 +2,12 @@
 //! Состояние — в `STICKMORPH_DEMO`, например `battery=20 motors=200,0 press=Cross color=E09A2B dark=0 out=a.bmp`.
 
 use crate::Shared;
+use eframe::egui::{Color32, ColorImage};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use stickmorph::config::{Config, Target};
 use stickmorph::ds4::{Btn, Finger, Link};
-use stickmorph::engine::{Engine, Status};
+use stickmorph::engine::{Engine, Notice, Status};
 use stickmorph::lang::{tr, Lang};
 use stickmorph::light::Effect;
 use stickmorph::model::{Model, PadInfo};
@@ -109,6 +110,59 @@ pub fn shared() -> Shared {
     Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase), setup }
 }
 
+/// Четыре уведомления на одном фоне, картинка для README.
+fn gallery(cfg: &Config) -> ColorImage {
+    let (scale, [w, h]) = (crate::ui::zoom(), [1670, 480]);
+    let mut out = ColorImage::new([w, h], Color32::from_rgba_premultiplied(9, 9, 14, 150));
+    let all = [
+        (true, Model::DualSense, Link::Bluetooth, 80, false, [0x4D, 0x8D, 0xFF], true),
+        (true, Model::DualShock4, Link::Usb, 60, true, [0x4F, 0xB3, 0x5A], false),
+        (false, Model::DualSense, Link::Bluetooth, 55, false, [0x4D, 0x8D, 0xFF], true),
+        (false, Model::DualShock4, Link::Bluetooth, 20, false, [0x4F, 0xB3, 0x5A], false),
+    ];
+    for (i, (on, model, link, battery, charging, color, dark)) in all.into_iter().enumerate() {
+        let n = Notice { on, model, link, battery: Some(battery), charging };
+        let img = crate::toast::picture(&n, &Config { color, ..cfg.clone() }, dark, scale);
+        // Карточка прижата к правому краю холста: ставим её в середину своей четверти.
+        let [iw, ih] = img.size;
+        let left = (0..iw).find(|x| img.pixels[ih / 2 * iw + x].a() == 255).unwrap();
+        let right = (0..iw).rfind(|x| img.pixels[ih / 2 * iw + x].a() == 255).unwrap();
+        let x0 = (w / 4 + i % 2 * w / 2) as i32 - ((left + right) / 2) as i32;
+        let y0 = (h / 4 + i / 2 * h / 2) as i32 - (ih / 2) as i32 + if i < 2 { 14 } else { -14 };
+        for (k, p) in img.pixels.iter().enumerate() {
+            let (x, y) = (x0 + (k % iw) as i32, y0 + (k / iw) as i32);
+            if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+                let to = &mut out.pixels[y as usize * w + x as usize];
+                *to = to.blend(*p);
+            }
+        }
+    }
+    out
+}
+
+/// `toast=on` или `toast=off` сохраняет снимок уведомления вместо окна, `toast=all` — картинку для README.
+pub fn toast() -> bool {
+    let Some(on) = get("toast") else {
+        return false;
+    };
+    let shared = shared();
+    let engine = stickmorph::run::lock(&shared.engine);
+    let (cfg, st) = (engine.config(), engine.status());
+    if on == "all" {
+        save(&gallery(&cfg), &cfg);
+        return true;
+    }
+    let n = Notice {
+        on: on == "on",
+        model: st.pad.map_or(Model::Gps13b, |p| p.model),
+        link: st.link.unwrap_or(Link::Bluetooth),
+        battery: st.state.battery,
+        charging: st.state.charging,
+    };
+    save(&crate::toast::picture(&n, &cfg, cfg.dark != Some(false), crate::ui::zoom()), &cfg);
+    true
+}
+
 fn number(key: &str) -> Option<f64> {
     get(key).and_then(|v| v.parse().ok())
 }
@@ -134,7 +188,7 @@ pub fn due(time: f64) -> bool {
 }
 
 /// Снимок поверх пёстрых «обоев»; BMP, строки снизу вверх. `true` — последний.
-pub fn save(img: &eframe::egui::ColorImage, cfg: &Config) -> bool {
+pub fn save(img: &ColorImage, cfg: &Config) -> bool {
     let [w, h] = img.size;
     let mut out = Vec::with_capacity(54 + w * h * 4);
     out.extend(b"BM");

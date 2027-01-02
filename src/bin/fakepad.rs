@@ -33,6 +33,8 @@ struct State {
     got: Vec<(Instant, Vec<u8>)>,
     pending: VecDeque<(u32, usize)>,
     socket: Option<TcpStream>,
+    /// Порт драйвера USBip.
+    port: Option<u32>,
     /// Отчёты не идут, запись не проходит: так ведёт себя геймпад, который драйвер убрал не до конца.
     dead: bool,
 }
@@ -230,11 +232,17 @@ fn plug(kind: Kind) -> anyhow::Result<Shared> {
             std::thread::spawn(move || serve(kind, s, sh));
         }
     });
-    attach_port(port)?;
+    let port = attach_port(port)?;
+    anyhow::ensure!(port.is_some(), "USBip не назвал порт: после отключения останутся попытки его вернуть");
+    lock(&shared).port = port;
     Ok(shared)
 }
 
 fn unplug(shared: &Shared) {
+    let port = lock(shared).port.take();
+    if let Some(p) = port {
+        let _ = detach(p);
+    }
     if let Some(s) = lock(shared).socket.take() {
         let _ = s.shutdown(Shutdown::Both);
     }
@@ -341,6 +349,8 @@ fn main() -> anyhow::Result<()> {
     // Мышь выключена: подделка не должна двигать курсор.
     let cfg = Config { touch_mouse: false, ..Default::default() };
     let (color, mut engine) = (cfg.led(Default::default()), Engine::start(cfg));
+    let notices = engine.take_notices().unwrap();
+    let heard = |on: bool| notices.recv_timeout(Duration::from_secs(12)).is_ok_and(|n| n.on == on);
     let st =
         wait("геймпад в программе", || Some(engine.status()).filter(|s| s.state.battery.is_some()));
     if st.is_err() && engine.status().pad.is_some() {
@@ -355,10 +365,16 @@ fn main() -> anyhow::Result<()> {
         bad += !ok as u32;
     };
     check("модель определена", info.model == kind.model);
+    let told = notices.recv_timeout(Duration::from_secs(1)).ok();
+    check("уведомление о подключении", told.is_some_and(|n| n.on && n.model == kind.model && n.battery == Some(75)));
     check("связь USB", st.link == Some(Link::Usb));
     check("заряд 75 %", (st.state.battery, st.state.charging) == (Some(75), false));
     check("палец на месте", st.state.touch[0].map(|f| (f.x, f.y)) == Some((960, 500)));
+    let t = Instant::now();
     let slot = wait("слот XInput", || (0..4).find(|i| !before[*i as usize] && xinput(*i).is_some()))?;
+    // Дольше — значит, драйвер USBip занят попытками вернуть прошлые устройства.
+    let ms = t.elapsed().as_millis();
+    check(&format!("Xbox 360 появился, {ms} мс"), ms < 1500);
 
     let buttons = [
         (Btn::Cross, XINPUT_GAMEPAD_A),
@@ -426,6 +442,8 @@ fn main() -> anyhow::Result<()> {
         unplug(&second);
         let back = || engine.status().pad.filter(|p| p.details.contains("054c:0ba0"));
         check("без него снова адаптер", wait("адаптер", back).is_ok());
+        let told: Vec<bool> = notices.try_iter().map(|n| n.on).collect();
+        check("уведомления: выключен, подключён другой, отключён", told == [false, true, false]);
     }
 
     // Где в отчёте моторы (малый, большой) и цвет.
@@ -451,7 +469,15 @@ fn main() -> anyhow::Result<()> {
         check(&format!("вибрация {}/{}, {ms:?} мс", want[1], want[0]), ms.is_some());
         std::thread::sleep(Duration::from_millis(100));
     }
+    while notices.try_recv().is_ok() {}
     lock(&shared).dead = true;
+    let t = Instant::now();
+    // О выключенном геймпаде пустого адаптера уже сообщили.
+    if kind.pid != DONGLE {
+        let told = heard(false);
+        let ms = t.elapsed().as_millis();
+        check(&format!("уведомление об отключении, {ms} мс"), told && ms < 1500);
+    }
     let left = wait("закрытие молчащего", || engine.status().link.is_none().then_some(()));
     check("молчащий геймпад закрыт", left.is_ok());
     let mut r = kind.report(Some(Btn::Cross), rest, [0; 2]);
@@ -459,17 +485,23 @@ fn main() -> anyhow::Result<()> {
     lock(&shared).dead = false;
     let back = wait("возвращение", || xinput(slot).filter(|g| g.wButtons == XINPUT_GAMEPAD_A));
     check("ожил и снова нажимает", back.is_ok());
+    check("уведомление о возвращении", heard(true));
     lock(&shared).report = kind.report(None, rest, [0; 2]);
     if std::env::args().nth(2).as_deref() == Some("hide") {
         hiding(&mut engine, &mut check)?;
     }
+    // Игра должна быстро узнать, что геймпада нет. Сама Windows замечает это с задержкой до 2 секунд.
+    unplug(&shared);
+    let t = Instant::now();
+    let gone = wait("отключение Xbox 360", || xinput(slot).is_none().then_some(()));
+    let ms = t.elapsed().as_millis();
+    check(&format!("Xbox 360 убран после отключения, {ms} мс"), gone.is_ok() && (1500..6000).contains(&ms));
     engine.stop();
     if bad > 0 {
         for (t, r) in &lock(&shared).got {
             println!("{:>5} мс {:02x?}", t.duration_since(start).as_millis(), r);
         }
     }
-    unplug(&shared);
     anyhow::ensure!(bad == 0, "ошибок: {bad}");
     println!("всё сошлось");
     Ok(())

@@ -754,7 +754,7 @@ impl App {
             return;
         };
         let alike = Model::ALIKE.contains(&info.model);
-        let size = vec2(576.0, if alike { 386.0 } else { 250.0 });
+        let size = vec2(576.0, if alike { 462.0 } else { 326.0 });
         let open = self.dialog(ctx, shown.name(), size, |me, ui, r| {
             let pal = me.pal;
             let mut y = r.top() + 74.0;
@@ -792,6 +792,11 @@ impl App {
             ui.painter().text(card.min + vec2(18.0, 22.0), Align2::LEFT_CENTER, title, bold(15.0), ink);
             let g = ui.painter().layout(text.into(), plain(14.0), ink, card.width() - 36.0);
             ui.painter().galley(card.min + vec2(18.0, 38.0), g, ink);
+
+            let tile = Rect::from_min_max(pos2(r.left(), y + 98.0), pos2(r.right(), y + 162.0));
+            let about = tr("Когда геймпад подключился или отключился");
+            let on = &mut me.cfg.notify;
+            w::tile(ui, &mut me.motion, &pal, tile, Icon::Bell, tr("Уведомления"), about, on);
 
             let row = Rect::from_min_max(pos2(r.left(), r.bottom() - 66.0), pos2(r.right(), r.bottom() - 24.0));
             let label = tr("Рассказать на GitHub");

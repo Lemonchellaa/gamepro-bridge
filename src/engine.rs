@@ -1,12 +1,12 @@
 //! Рабочие потоки: геймпад → Xbox 360 и вибрация обратно.
 
-use crate::battery::Battery;
+use crate::battery::{self, Battery};
 use crate::config::Config;
 use crate::ds4::{Btn, Link, Output, PadState};
 use crate::lang::trf;
 use crate::light::{clock, Now};
 use crate::log::log;
-use crate::model::PadInfo;
+use crate::model::{Model, PadInfo};
 use crate::run::{boost_thread, lock, Signal};
 use crate::touch::{self, Mouse};
 use crate::usbip::VirtualPad;
@@ -17,8 +17,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// Сколько держать виртуальный геймпад после обрыва, чтобы игра не заметила короткий разрыв.
-const KEEP_VIRTUAL: Duration = Duration::from_secs(15);
+/// Сколько держать виртуальный геймпад после последнего отчёта, чтобы игра не заметила короткий разрыв.
+/// Дольше нельзя: Steam и игра сообщат об отключении только после этого.
+const KEEP_VIRTUAL: Duration = Duration::from_secs(2);
 /// Если игра столько не присылала команд, вибрация считается зависшей.
 const RUMBLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Нет отчётов дольше этого — отпускаем все кнопки.
@@ -33,6 +34,13 @@ const RETRY: Duration = Duration::from_secs(10);
 const HIDE_RETRY: Duration = Duration::from_secs(30);
 /// Смена цвета не чаще 25 раз в секунду: Bluetooth нужен кнопкам.
 const LIGHT_STEP: Duration = Duration::from_millis(40);
+/// Геймпад молчит столько: проверяем записью, на связи ли он, и повторяем проверку с этим же шагом.
+const PROBE: Duration = Duration::from_millis(250);
+/// Столько тишины — сообщаем об отключении, не дожидаясь Windows: она замечает обрыв Bluetooth секунд через пять.
+/// Геймпад на связи шлёт отчёты сотнями в секунду, даже когда его не трогают.
+const SILENT: Duration = Duration::from_millis(500);
+/// Сколько ждать полный отчёт с зарядом, прежде чем сообщить о подключении без него.
+const FULL: Duration = Duration::from_millis(1200);
 /// Вибрация уходит почти сразу, но не чаще этого.
 const MOTOR_STEP: Duration = Duration::from_millis(8);
 /// Работающие моторы напоминаем: DS4 сам гасит долгую вибрацию.
@@ -71,6 +79,17 @@ impl Status {
     }
 }
 
+/// Геймпад подключился или отключился.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub on: bool,
+    pub model: Model,
+    pub link: Link,
+    /// Последний известный заряд.
+    pub battery: Option<u8>,
+    pub charging: bool,
+}
+
 #[derive(Default)]
 struct Shared {
     cfg: Mutex<Config>,
@@ -78,6 +97,13 @@ struct Shared {
     test: Mutex<Option<(Motor, Instant)>>,
     virt: Mutex<Option<VirtualPad>>,
     battery: Mutex<Battery>,
+    notices: Mutex<Option<mpsc::Sender<Notice>>>,
+    /// Отчётов давно нет: поток записи проверяет связь.
+    silent: AtomicBool,
+    /// Отчёты идут. Пока их нет, виртуальный геймпад не создаём.
+    live: AtomicBool,
+    /// Когда пришёл последний отчёт от любого геймпада.
+    heard: Mutex<Option<Instant>>,
     /// Пора пересчитать вибрацию и свет.
     wake: Arc<Signal>,
     stop: AtomicBool,
@@ -86,20 +112,28 @@ struct Shared {
 pub struct Engine {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
+    notices: Option<mpsc::Receiver<Notice>>,
 }
 
 impl Engine {
     pub fn start(cfg: Config) -> Self {
-        let shared = Arc::new(Shared { cfg: Mutex::new(cfg), ..Default::default() });
+        let (tx, rx) = mpsc::channel();
+        let shared = Shared { cfg: Mutex::new(cfg), notices: Mutex::new(Some(tx)), ..Default::default() };
+        let shared = Arc::new(shared);
         let s = shared.clone();
-        Self { shared, worker: Some(std::thread::spawn(move || s.work())) }
+        Self { shared, worker: Some(std::thread::spawn(move || s.work())), notices: Some(rx) }
     }
 
     /// Неподвижное состояние для снимков окна, без геймпада.
     #[cfg(feature = "demo")]
     pub fn demo(cfg: Config, status: Status) -> Self {
         let shared = Shared { cfg: Mutex::new(cfg), status: Mutex::new(status), ..Default::default() };
-        Self { shared: Arc::new(shared), worker: None }
+        Self { shared: Arc::new(shared), worker: None, notices: None }
+    }
+
+    /// События о подключении; отдаются один раз.
+    pub fn take_notices(&mut self) -> Option<mpsc::Receiver<Notice>> {
+        self.notices.take()
     }
 
     pub fn status(&self) -> Status {
@@ -135,6 +169,16 @@ impl Drop for Engine {
     }
 }
 
+/// Открыта ли поверх игры панель Windows: пока она впереди, отчёты геймпада до нас не доходят,
+/// и тишина ещё не значит обрыв.
+fn reports_held() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(GetForegroundWindow(), name.as_mut_ptr(), name.len() as i32) };
+    let name = String::from_utf16_lossy(&name[..n.max(0) as usize]);
+    matches!(name.as_str(), "Windows.UI.Core.CoreWindow" | "ApplicationFrameWindow")
+}
+
 /// Сколько выждать после прошлой отправки `old`, прежде чем слать `new`.
 fn pause_before(old: Output, new: Output) -> Duration {
     if (old.big, old.small) != (new.big, new.small) {
@@ -154,7 +198,6 @@ impl Shared {
     }
 
     fn work(self: Arc<Self>) {
-        let mut lost: Option<Instant> = None;
         let mut allowed: Option<Instant> = None;
         let mut last_pad = String::new();
         while !self.stopping() {
@@ -175,7 +218,6 @@ impl Shared {
             };
             match found {
                 Ok(Some(pad)) => {
-                    lost = None;
                     if pad.path != last_pad {
                         // Заряд прежнего геймпада к этому не относится.
                         *lock(&self.battery) = Battery::default();
@@ -197,22 +239,27 @@ impl Shared {
                     lock(&self.status).error = Some(e);
                 }
             }
-            let away = lost.get_or_insert_with(Instant::now).elapsed();
+            let away = lock(&self.heard).map_or(Duration::MAX, |t| t.elapsed());
             if away > KEEP_VIRTUAL {
-                *lock(&self.virt) = None;
-                lock(&self.status).xbox = false;
+                self.drop_virtual();
             }
             // Геймпада давно нет: ищем реже, чтобы не тратить процессор.
-            std::thread::sleep(Duration::from_millis(if away > KEEP_VIRTUAL { 1000 } else { 300 }));
+            std::thread::sleep(Duration::from_millis(if away > KEEP_VIRTUAL { 1000 } else { 100 }));
         }
-        *lock(&self.virt) = None;
+        self.drop_virtual();
+    }
+
+    fn drop_virtual(&self) {
+        // Отключение ждёт драйвер, поэтому замок к этому времени уже отпущен.
+        let old = lock(&self.virt).take();
+        drop(old);
+        lock(&self.status).xbox = false;
     }
 
     /// Создаёт виртуальный геймпад, если его нет или драйвер отключился. `false` — не вышло.
     fn ensure_virtual(&self) -> bool {
         if !lock(&self.virt).as_ref().is_some_and(VirtualPad::connected) {
-            *lock(&self.virt) = None;
-            lock(&self.status).xbox = false;
+            self.drop_virtual();
             let r = VirtualPad::plug(self.wake.clone());
             let error = r.as_ref().err().map(|e| format!("{e:#}"));
             let mut st = lock(&self.status);
@@ -261,6 +308,13 @@ impl Shared {
         }
     }
 
+    fn tell(&self, on: bool, pad: &hid::Pad, charge: Option<(u8, bool)>) {
+        if let Some(tx) = lock(&self.notices).as_ref() {
+            let (battery, charging) = (charge.map(|c| c.0), charge.is_some_and(|c| c.1));
+            let _ = tx.send(Notice { on, model: pad.info.model, link: pad.link, battery, charging });
+        }
+    }
+
     fn session(self: &Arc<Self>, pad: Arc<hid::Pad>) {
         boost_thread();
         pad.enable_full_reports();
@@ -279,7 +333,13 @@ impl Shared {
                 std::thread::spawn(move || {
                     let (mut hidden, mut failed) = (Vec::new(), None);
                     loop {
-                        let pause = if me.ensure_virtual() { Duration::from_secs(2) } else { RETRY };
+                        let pause = if !me.live.load(Ordering::Relaxed) {
+                            Duration::from_millis(50)
+                        } else if me.ensure_virtual() {
+                            Duration::from_secs(2)
+                        } else {
+                            RETRY
+                        };
                         me.hide_new(&mut hidden, &mut failed);
                         if gone.recv_timeout(pause) != Err(mpsc::RecvTimeoutError::Timeout) {
                             break;
@@ -293,15 +353,34 @@ impl Shared {
         let mut heard = Instant::now();
         let mut asked = Instant::now();
         let mut looked = Instant::now();
+        let mut charge = None;
+        // Сообщили ли о подключении: после обрыва Windows иногда отдаёт геймпад, от которого ничего не приходит.
+        let mut told = false;
+        self.live.store(false, Ordering::Relaxed);
+        self.silent.store(false, Ordering::Relaxed);
         let mut mouse = Mouse::default();
         let start = Instant::now();
         while !self.stopping() {
             match pad.read(&mut buf, Duration::from_millis(100)) {
                 Ok(n) => {
+                    let quiet = heard.elapsed();
+                    self.silent.store(n == 0 && quiet > PROBE, Ordering::Relaxed);
+                    let gone = n == 0
+                        && quiet > SILENT
+                        && (refused.load(Ordering::Relaxed)
+                            // По кабелю обрыв обычно виден сразу, поэтому там ждём дольше.
+                            || (pad.link == Link::Bluetooth || quiet > KEEP_VIRTUAL) && !reports_held());
+                    if gone && told {
+                        told = false;
+                        self.tell(false, &pad, charge);
+                    }
+                    if gone && quiet > KEEP_VIRTUAL && self.live.swap(false, Ordering::Relaxed) {
+                        self.drop_virtual();
+                    }
                     if n > 0 {
                         heard = Instant::now();
                     } else if heard.elapsed() > DEAD && refused.load(Ordering::Relaxed) {
-                        log("геймпад не отвечает, ищу заново");
+                        log(&format!("геймпад не отвечает, ищу заново; {}", battery::note(charge)));
                         break;
                     }
                     // Геймпад остался в кратком режиме без заряда: просим полный ещё раз.
@@ -314,6 +393,20 @@ impl Shared {
                         pad.enable_full_reports();
                     }
                     if let Some(s) = pad.proto.parse(&buf[..n]) {
+                        if let Some(b) = s.battery {
+                            let first = charge.is_none();
+                            charge = Some((b, s.charging));
+                            if first {
+                                log(&format!("при подключении {}", battery::note(charge)));
+                            }
+                        }
+                        *lock(&self.heard) = Some(Instant::now());
+                        self.live.store(true, Ordering::Relaxed);
+                        // Краткий отчёт без заряда: немного ждём полный.
+                        if !told && (charge.is_some() || start.elapsed() > FULL) {
+                            told = true;
+                            self.tell(true, &pad, charge);
+                        }
                         if fresh.elapsed() > STALE {
                             log(&format!("пауза связи {} мс", fresh.elapsed().as_millis()));
                         }
@@ -330,6 +423,10 @@ impl Shared {
                         // Отчётов нет или в них пусто (адаптер без геймпада): отпускаем всё.
                         touch::send(&mouse.stop());
                         self.apply(PadState::default(), pad.link);
+                        if told && pad.proto.dongle && fresh.elapsed() > FULL {
+                            told = false;
+                            self.tell(false, &pad, charge);
+                        }
                         if pad.proto.dongle && looked.elapsed() > DONGLE_LOOK {
                             looked = Instant::now();
                             if hid::besides_dongle() {
@@ -340,10 +437,17 @@ impl Shared {
                     }
                 }
                 Err(e) => {
-                    log(&format!("связь с геймпадом потеряна: {e}"));
+                    log(&format!(
+                        "связь с геймпадом потеряна: {e}; {}; молчал {} мс",
+                        battery::note(charge),
+                        heard.elapsed().as_millis()
+                    ));
                     break;
                 }
             }
+        }
+        if told && !self.stopping() {
+            self.tell(false, &pad, charge);
         }
         touch::send(&mouse.stop());
         self.apply(PadState::default(), pad.link);
@@ -399,7 +503,11 @@ impl Shared {
         let mut sent: Option<(Output, Instant)> = None;
         while !done.load(Ordering::Relaxed) {
             let (o, mut next) = self.wanted_output();
-            let wait = sent.map_or(Duration::ZERO, |(p, t)| pause_before(p, o).saturating_sub(t.elapsed()));
+            let silent = self.silent.load(Ordering::Relaxed);
+            let wait = sent.map_or(Duration::ZERO, |(p, t)| {
+                let pause = pause_before(p, o);
+                (if silent { pause.min(PROBE) } else { pause }).saturating_sub(t.elapsed())
+            });
             if !wait.is_zero() {
                 next = next.min(wait);
             } else if pad.write(&pad.proto.output(o)).is_ok() {

@@ -229,6 +229,12 @@ pub fn backdrop(dark: bool) -> bool {
     set(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW)
 }
 
+/// Тёмная ли тема у программ в настройках Windows.
+pub fn dark_apps() -> bool {
+    let key = user().open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    key.and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme")).is_ok_and(|light| light == 0)
+}
+
 /// Включены ли анимации в настройках Windows.
 pub fn animations() -> bool {
     let mut on: i32 = 1;

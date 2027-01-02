@@ -3,6 +3,7 @@
 #[cfg(feature = "demo")]
 mod demo;
 mod icon;
+mod toast;
 mod tray;
 mod ui;
 mod widgets;
@@ -31,6 +32,9 @@ pub struct Shared {
 fn main() {
     #[cfg(feature = "demo")]
     {
+        if demo::toast() {
+            return;
+        }
         run_window(demo::shared(), demo::get("note")).unwrap();
         std::process::exit(0);
     }
@@ -62,6 +66,7 @@ fn app() {
     let shared =
         Shared { engine: Arc::new(Mutex::new(Engine::start(cfg))), updater: Updater::start(), setup: Setup::new() };
     tray::spawn(shared.clone());
+    toast::spawn(shared.clone());
 
     let (tx, open) = mpsc::channel();
     if !has(window::TRAY_ARG) {

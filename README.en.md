@@ -8,7 +8,7 @@ Your PlayStation gamepad becomes an Xbox 360 controller in any Windows game.<br>
 
 <a href="https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe"><img src="docs/images/en/download.png" height="54" alt="Download for Windows"></a>
 
-<sub>Windows 10 and 11. Free, a single 3.7 MB file.</sub>
+<sub>Windows 10 and 11. Free, a single 3.8 MB file.</sub>
 
 [![version](https://img.shields.io/github/v/release/Lemonchellaa/stickmorph?label=version&color=4D8DFF)](https://github.com/Lemonchellaa/stickmorph/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/Lemonchellaa/stickmorph/total?label=downloads&color=4FB35A)](https://github.com/Lemonchellaa/stickmorph/releases)
@@ -125,11 +125,20 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 
 </td>
 </tr>
+<tr>
+<td colspan="2" valign="top">
+
+<img src="docs/images/en/notify.png" alt="Gamepad notifications">
+
+**Notifications**<br>When the gamepad connects or disconnects, a card with its name and battery level appears in the corner of the screen, in the colors of the light. It does not take focus from the game. To turn it off, click the gamepad’s name in the window.
+
+</td>
+</tr>
 </table>
 
 Also:
 
-- games do not notice Bluetooth dropouts of up to 15 seconds because the virtual controller stays connected;
+- games do not notice Bluetooth dropouts of up to 2 seconds because the virtual controller stays connected;
 - the app finds new versions by itself, installs them only when you agree, and restores the previous one if the new one fails to start;
 - light and dark themes, English, Ukrainian and Russian, starting with Windows and running from the tray.
 

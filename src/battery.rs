@@ -50,9 +50,25 @@ impl Battery {
     }
 }
 
+/// Заряд для журнала: прямо из отчёта геймпада, без сглаживания.
+pub fn note(raw: Option<(u8, bool)>) -> String {
+    match raw {
+        Some((percent, true)) => format!("заряд {percent} %, заряжается"),
+        Some((percent, false)) => format!("заряд {percent} %"),
+        None => "заряд неизвестен".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_tells_charge_and_cable() {
+        assert_eq!(note(Some((45, false))), "заряд 45 %");
+        assert_eq!(note(Some((100, true))), "заряд 100 %, заряжается");
+        assert_eq!(note(None), "заряд неизвестен");
+    }
 
     /// По отсчёту в секунду; возвращает всё, что было показано, без повторов подряд.
     fn run(b: &mut Battery, t: &mut Instant, raw: impl IntoIterator<Item = u8>, charging: bool) -> Vec<u8> {

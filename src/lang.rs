@@ -141,6 +141,10 @@ const TEXT: &[[&str; 3]] = &[
     ["Настройки не сохранились: {}", "Налаштування не збереглися: {}", "Settings were not saved: {}"],
     ["Скрыть", "Приховати", "Hide"],
     ["Подключаю Xbox 360…", "Підключаю Xbox 360…", "Connecting Xbox 360…"],
+    ["Подключён", "Підключено", "Connected"],
+    ["Отключён", "Відключено", "Disconnected"],
+    ["Уведомления", "Сповіщення", "Notifications"],
+    ["Когда геймпад подключился или отключился", "Коли геймпад підключився або відключився", "When the gamepad connects or disconnects"],
     ["Не подключён", "Не підключено", "Not connected"],
     // Окошко о геймпаде
     ["Геймпад", "Геймпад", "Gamepad"],
@@ -281,8 +285,9 @@ const TEXT: &[[&str; 3]] = &[
 mod tests {
     use super::*;
 
-    const SOURCES: [&str; 12] = [
+    const SOURCES: [&str; 13] = [
         include_str!("ui.rs"),
+        include_str!("toast.rs"),
         include_str!("tray.rs"),
         include_str!("main.rs"),
         include_str!("config.rs"),
@@ -310,7 +315,7 @@ mod tests {
         for (i, code) in SOURCES.into_iter().enumerate() {
             for (line, s) in literals(code) {
                 // В окне и трее видна каждая надпись, в остальных файлах только то, что передано в tr.
-                let shown = i < 2 || line.contains("tr(") || line.contains("trf(");
+                let shown = i < 3 || line.contains("tr(") || line.contains("trf(");
                 if shown && russian(s) && !line.contains(".expect(") {
                     assert!(find(s, Lang::En).is_some(), "нет перевода: {s}");
                     seen += 1;

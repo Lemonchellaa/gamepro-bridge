@@ -126,6 +126,7 @@ pub enum Icon {
     Tap,
     Globe,
     Hidden,
+    Bell,
 }
 
 /// Значок на сетке 24×24.
@@ -220,6 +221,13 @@ pub fn icon(p: &Painter, at: Pos2, size: f32, width: f32, color: Color32, which:
             line(&v);
             line(&arc(12.0, 11.8, 2.6, 0.0, 360.0));
             line(&[(4.5, 3.5), (19.5, 20.0)]);
+        }
+        Icon::Bell => {
+            let mut v = vec![(4.5, 17.0), (6.5, 14.5)];
+            v.extend(arc(12.0, 9.5, 5.5, 180.0, 360.0));
+            v.extend([(17.5, 14.5), (19.5, 17.0), (4.5, 17.0)]);
+            line(&v);
+            line(&arc(12.0, 18.5, 2.4, 25.0, 155.0));
         }
         Icon::Tray => {
             line(&[(12.0, 3.0), (12.0, 13.0)]);

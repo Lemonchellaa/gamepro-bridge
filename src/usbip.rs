@@ -79,19 +79,32 @@ pub fn installed() -> bool {
     driver().is_ok()
 }
 
-fn attach(exe: &Path, port: u16) -> Result<()> {
-    run(exe, &["-t", &port.to_string(), "attach", "-r", "127.0.0.1", "-b", BUS_ID, "--once"], Duration::from_secs(10))
-        .context(tr("USBip не подключил виртуальный геймпад"))?;
-    Ok(())
+/// Возвращает номер порта, который драйвер дал устройству.
+fn attach(exe: &Path, port: u16) -> Result<Option<u32>> {
+    let out = run(
+        exe,
+        &["-t", &port.to_string(), "attach", "--terse", "-r", "127.0.0.1", "-b", BUS_ID, "--once"],
+        Duration::from_secs(10),
+    )
+    .context(tr("USBip не подключил виртуальный геймпад"))?;
+    Ok(out.trim().parse().ok())
+}
+
+/// Отключает устройство командой драйверу. Если просто закрыть соединение, драйвер даже с `--once` ещё долго
+/// пытается его вернуть, а новые подключения ждут в очереди за этими попытками по 5–10 секунд и дольше.
+pub fn detach(port: u32) -> Result<()> {
+    run(&driver()?, &["detach", "-p", &port.to_string()], Duration::from_secs(3)).map(|_| ())
 }
 
 /// Подключает к Windows устройство, которое отвечает на этом порту.
-pub fn attach_port(port: u16) -> Result<()> {
+pub fn attach_port(port: u16) -> Result<Option<u32>> {
     attach(&driver()?, port)
 }
 
 pub struct VirtualPad {
     shared: Arc<Shared>,
+    /// Порт драйвера, к которому подключён геймпад.
+    port: Option<u32>,
 }
 
 impl VirtualPad {
@@ -100,7 +113,7 @@ impl VirtualPad {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
-        let pad = Self { shared: Arc::new(Shared { rumbled, ..Default::default() }) };
+        let mut pad = Self { shared: Arc::new(Shared { rumbled, ..Default::default() }), port: None };
         let shared = pad.shared.clone();
         std::thread::spawn(move || {
             // Драйвер подключается один раз (--once), после этого слушать больше некого.
@@ -116,7 +129,7 @@ impl VirtualPad {
                 }
             }
         });
-        attach(&exe, port)?;
+        pad.port = attach(&exe, port)?;
         let start = Instant::now();
         while !pad.connected() {
             if start.elapsed() > Duration::from_secs(5) {
@@ -154,6 +167,10 @@ impl VirtualPad {
 impl Drop for VirtualPad {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+        // Если соединения уже нет, порт свободен и его мог занять кто-то другой.
+        if let Some(port) = self.port.filter(|_| self.connected()) {
+            let _ = detach(port);
+        }
         if let Some(s) = lock(&self.shared.state).socket.take() {
             let _ = s.shutdown(Shutdown::Both);
         }
@@ -326,7 +343,7 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let pad = VirtualPad { shared: Arc::default() };
+        let pad = VirtualPad { shared: Arc::default(), port: None };
         let (srv, sh) = (l.accept().unwrap().0, pad.shared.clone());
         let t = std::thread::spawn(move || serve(srv, &sh));
 
