@@ -1,12 +1,14 @@
 //! Настройки и превращение состояния DS4 в состояние Xbox 360.
 
 use crate::ds4::{Btn, PadState};
+use crate::gyro;
 use crate::lang::{self, tr, Lang};
 use crate::light::Effect;
 use crate::model::Model;
 use crate::touch::Rules;
 use crate::xpad::{btn, XState};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -108,6 +110,104 @@ pub fn default_target(b: Btn) -> Target {
     }
 }
 
+/// Когда гироскоп двигает курсор.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Hold {
+    Always,
+    #[default]
+    L2,
+    R2,
+    L1,
+    R1,
+}
+
+impl Hold {
+    pub const ALL: [Hold; 5] = [Hold::Always, Hold::L2, Hold::R2, Hold::L1, Hold::R1];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Hold::Always => tr("Всегда"),
+            Hold::L2 => "L2",
+            Hold::R2 => "R2",
+            Hold::L1 => "L1",
+            Hold::R1 => "R1",
+        }
+    }
+
+    fn on(self, s: &PadState) -> bool {
+        match self {
+            Hold::Always => true,
+            Hold::L2 => s.l2 > 30,
+            Hold::R2 => s.r2 > 30,
+            Hold::L1 => s.value(Btn::L1) > 0,
+            Hold::R1 => s.value(Btn::R1) > 0,
+        }
+    }
+}
+
+/// Описывает настройки, которые у каждой игры свои. Остальные поля `Config` общие для всей программы.
+macro_rules! per_game {
+    ($($field:ident: $kind:ty),* $(,)?) => {
+        /// Настройки одной игры. Чего в файле нет, то по умолчанию.
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct Tune {
+            $(pub $field: $kind,)*
+        }
+
+        impl Config {
+            /// Настройки, которые сейчас в общих полях.
+            pub fn tune(&self) -> Tune {
+                Tune { $($field: self.$field.clone(),)* }
+            }
+
+            /// Кладёт настройки игры в общие поля.
+            pub fn put(&mut self, t: &Tune) {
+                $(self.$field = t.$field.clone();)*
+            }
+        }
+    };
+}
+
+per_game! {
+    remap: BTreeMap<Btn, Target>,
+    vibration: u16,
+    deadzone: u8,
+    curve_left: i8,
+    curve_right: i8,
+    trigger_start: u8,
+    trigger_full: u8,
+    color: [u8; 3],
+    effect: Effect,
+    brightness: u8,
+    light_speed: u8,
+    low_battery_pulse: bool,
+    touch_mouse: bool,
+    touch_speed: u16,
+    touch_scroll: u16,
+    touch_tap: bool,
+    gyro_mouse: bool,
+    gyro_speed: u16,
+    gyro_hold: Hold,
+    gyro_flip: bool,
+}
+
+impl Default for Tune {
+    fn default() -> Self {
+        Config::default().tune()
+    }
+}
+
+/// Профиль игры.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Game {
+    pub name: String,
+    /// Полный путь к программе. Узнаём игру по имени файла: после обновления папка бывает другой.
+    pub exe: String,
+    #[serde(default)]
+    pub set: Tune,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -117,6 +217,12 @@ pub struct Config {
     pub vibration: u16,
     /// Мёртвая зона стиков, 0–30 %.
     pub deadzone: u8,
+    /// Кривая стика, −100–100: меньше нуля — резче у центра, больше — точнее.
+    pub curve_left: i8,
+    pub curve_right: i8,
+    /// Ход курка в процентах: до первого значения не нажат, со второго нажат полностью.
+    pub trigger_start: u8,
+    pub trigger_full: u8,
     pub color: [u8; 3],
     pub effect: Effect,
     /// Яркость подсветки, 0–100 %.
@@ -133,6 +239,13 @@ pub struct Config {
     pub touch_scroll: u16,
     /// Короткое касание тачпада щёлкает.
     pub touch_tap: bool,
+    /// Наклон геймпада двигает курсор.
+    pub gyro_mouse: bool,
+    /// Скорость курсора от гироскопа, 10–300 %.
+    pub gyro_speed: u16,
+    pub gyro_hold: Hold,
+    /// Вверх и вниз наоборот.
+    pub gyro_flip: bool,
     pub close_to_tray: bool,
     /// Тёмная тема; `None` — как в Windows.
     pub dark: Option<bool>,
@@ -142,8 +255,12 @@ pub struct Config {
     pub hide_pad: bool,
     /// Уведомлять о подключении и отключении геймпада.
     pub notify: bool,
+    /// Предупреждать, что геймпад скоро разрядится.
+    pub warn_battery: bool,
     /// Язык окна; `None` — как в Windows.
     pub lang: Option<Lang>,
+    /// Игры со своими настройками. Для остальных действуют общие поля.
+    pub games: Vec<Game>,
 }
 
 impl Default for Config {
@@ -152,6 +269,10 @@ impl Default for Config {
             remap: BTreeMap::new(),
             vibration: 100,
             deadzone: 5,
+            curve_left: 0,
+            curve_right: 0,
+            trigger_start: 0,
+            trigger_full: 100,
             color: [0x4D, 0x8D, 0xFF],
             effect: Effect::Steady,
             brightness: 100,
@@ -161,12 +282,18 @@ impl Default for Config {
             touch_speed: 100,
             touch_scroll: 100,
             touch_tap: true,
+            gyro_mouse: false,
+            gyro_speed: 100,
+            gyro_hold: Hold::L2,
+            gyro_flip: false,
             close_to_tray: true,
             dark: None,
             model: None,
             hide_pad: false,
             notify: true,
+            warn_battery: true,
             lang: None,
+            games: Vec::new(),
         }
     }
 }
@@ -174,6 +301,17 @@ impl Default for Config {
 impl Config {
     /// Границы скорости курсора и прокрутки в процентах.
     pub const TOUCH_SPEED: RangeInclusive<u16> = 10..=300;
+    /// Между началом и концом хода курка остаётся хотя бы столько процентов.
+    pub const TRIGGER_GAP: u8 = 10;
+
+    /// Настройки, которые действуют, пока запущена игра `exe`.
+    pub fn during(&self, exe: Option<&str>) -> Self {
+        let mut c = self.clone();
+        if let Some(g) = self.games.iter().find(|g| Some(g.exe.as_str()) == exe) {
+            c.put(&g.set);
+        }
+        c
+    }
 
     /// Включает выбранный язык или язык Windows.
     pub fn apply_lang(&self) {
@@ -201,18 +339,34 @@ impl Config {
             let _ = std::fs::rename(path, path.with_extension("bad.json"));
             Self::default()
         });
-        c.vibration = c.vibration.min(150);
-        c.deadzone = c.deadzone.min(30);
-        c.brightness = c.brightness.min(100);
-        c.light_speed = c.light_speed.min(100);
         // До версии 0.11.0 скорость курсора и прокрутки была общей.
         if !text.contains("\"touch_scroll\"") {
             c.touch_scroll = c.touch_speed;
         }
-        for v in [&mut c.touch_speed, &mut c.touch_scroll] {
-            *v = (*v).clamp(*Self::TOUCH_SPEED.start(), *Self::TOUCH_SPEED.end());
+        c.fit();
+        for g in &mut c.games {
+            let mut one = Self::default();
+            one.put(&g.set);
+            one.fit();
+            g.set = one.tune();
         }
         c
+    }
+
+    /// Возвращает в границы значения, исправленные в файле вручную.
+    fn fit(&mut self) {
+        self.vibration = self.vibration.min(150);
+        self.deadzone = self.deadzone.min(30);
+        self.brightness = self.brightness.min(100);
+        self.light_speed = self.light_speed.min(100);
+        for v in [&mut self.touch_speed, &mut self.touch_scroll, &mut self.gyro_speed] {
+            *v = (*v).clamp(*Self::TOUCH_SPEED.start(), *Self::TOUCH_SPEED.end());
+        }
+        for v in [&mut self.curve_left, &mut self.curve_right] {
+            *v = (*v).clamp(-100, 100);
+        }
+        self.trigger_start = self.trigger_start.min(50);
+        self.trigger_full = self.trigger_full.clamp(self.trigger_start + Self::TRIGGER_GAP, 100);
     }
 
     /// Непонятные значения (опечатка, файл более новой версии) остаются по умолчанию, остальные читаются.
@@ -220,24 +374,37 @@ impl Config {
         if let Ok(c) = serde_json::from_str(text) {
             return Some(c);
         }
-        let serde_json::Value::Object(fields) = serde_json::from_str(text).ok()? else {
+        let Value::Object(fields) = serde_json::from_str(text).ok()? else {
             return None;
         };
-        let mut good = serde_json::Map::new();
+        serde_json::from_value(Self::understood::<Self>(fields).into()).ok()
+    }
+
+    /// Оставляет только те поля, которые читаются как часть `T`.
+    fn understood<T: DeserializeOwned>(fields: Map<String, Value>) -> Map<String, Value> {
+        let mut good = Map::new();
         for (k, mut v) in fields {
-            // Из-за одной непонятной кнопки не теряем остальные переназначения.
+            // Из-за одной непонятной кнопки не теряем остальные переназначения, из-за одной игры — другие.
             if let ("remap", Some(keys)) = (k.as_str(), v.as_object_mut()) {
                 keys.retain(|b, t| {
-                    let one = serde_json::Map::from_iter([(b.clone(), t.clone())]);
+                    let one = Map::from_iter([(b.clone(), t.clone())]);
                     serde_json::from_value::<BTreeMap<Btn, Target>>(one.into()).is_ok()
                 });
             }
-            let one = serde_json::Map::from_iter([(k.clone(), v.clone())]);
-            if serde_json::from_value::<Self>(one.into()).is_ok() {
+            if let ("games", Some(games)) = (k.as_str(), v.as_array_mut()) {
+                for g in games.iter_mut() {
+                    if let Some(Value::Object(set)) = g.get_mut("set") {
+                        *set = Self::understood::<Tune>(std::mem::take(set));
+                    }
+                }
+                games.retain(|g| serde_json::from_value::<Game>(g.clone()).is_ok());
+            }
+            let one = Map::from_iter([(k.clone(), v.clone())]);
+            if serde_json::from_value::<T>(one.into()).is_ok() {
                 good.insert(k, v);
             }
         }
-        serde_json::from_value(good.into()).ok()
+        good
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -268,6 +435,19 @@ impl Config {
         })
     }
 
+    /// Правила для гироскопа; `None` — сейчас курсор не двигает.
+    pub fn gyro_rules(&self, s: &PadState) -> Option<gyro::Rules> {
+        (self.gyro_mouse && self.gyro_hold.on(s))
+            .then(|| gyro::Rules { speed: self.gyro_speed as f32 / 100.0, flip: self.gyro_flip })
+    }
+
+    /// Нажатие курка с учётом начала и конца хода.
+    pub fn trigger(&self, v: u8) -> u8 {
+        let (from, to) = (self.trigger_start as f32, self.trigger_full as f32);
+        let k = (v as f32 / 255.0 * 100.0 - from) / (to - from).max(1.0);
+        (k.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
     pub fn motor(&self, v: u8) -> u8 {
         (v as u32 * self.vibration as u32 / 100).min(255) as u8
     }
@@ -275,7 +455,7 @@ impl Config {
     pub fn translate(&self, s: &PadState) -> XState {
         let mut x = XState::default();
         for b in Btn::ALL {
-            let v = s.value(b);
+            let v = if matches!(b, Btn::L2 | Btn::R2) { self.trigger(s.value(b)) } else { s.value(b) };
             match self.target(b) {
                 Target::LT => x.lt = x.lt.max(v),
                 Target::RT => x.rt = x.rt.max(v),
@@ -283,20 +463,30 @@ impl Config {
                 _ => {}
             }
         }
-        (x.lx, x.ly) = stick(s.lx, s.ly, self.deadzone);
-        (x.rx, x.ry) = stick(s.rx, s.ry, self.deadzone);
+        (x.lx, x.ly) = stick(s.lx, s.ly, self.deadzone, self.curve_left);
+        (x.rx, x.ry) = stick(s.rx, s.ry, self.deadzone, self.curve_right);
         x
     }
 }
 
-/// Круговая мёртвая зона; ось Y у Xbox направлена вверх.
-fn stick(x: u8, y: u8, deadzone: u8) -> (i16, i16) {
-    let (nx, ny) = ((x as f32 - 127.5) / 127.5, (127.5 - y as f32) / 127.5);
-    let (r, dz) = (nx.hypot(ny).min(1.0), deadzone as f32 / 100.0);
+/// Насколько отклонение стика `r` (0–1) доходит до игры: мёртвая зона, затем кривая.
+pub fn bend(r: f32, deadzone: u8, curve: i8) -> f32 {
+    let dz = deadzone as f32 / 100.0;
     if r <= dz.max(0.008) {
+        return 0.0;
+    }
+    ((r.min(1.0) - dz) / (1.0 - dz)).powf((curve as f32 / 100.0).exp2())
+}
+
+/// Круговая мёртвая зона; ось Y у Xbox направлена вверх.
+fn stick(x: u8, y: u8, deadzone: u8, curve: i8) -> (i16, i16) {
+    let (nx, ny) = ((x as f32 - 127.5) / 127.5, (127.5 - y as f32) / 127.5);
+    let r = nx.hypot(ny).min(1.0);
+    let out = bend(r, deadzone, curve);
+    if out == 0.0 {
         return (0, 0);
     }
-    let k = (r - dz) / (1.0 - dz) / r * 32767.0;
+    let k = out / r * 32767.0;
     ((nx * k).round() as i16, (ny * k).round() as i16)
 }
 
@@ -330,15 +520,86 @@ mod tests {
 
     #[test]
     fn stick_range_and_deadzone() {
-        for dz in [0, 5, 30] {
-            assert_eq!(stick(128, 127, dz), (0, 0));
-            assert_eq!(stick(255, 128, dz).0, 32767);
-            assert_eq!(stick(0, 128, dz).0, -32767);
-            assert_eq!(stick(128, 0, dz).1, 32767);
-            assert_eq!(stick(127, 255, dz).1, -32767);
+        for (dz, curve) in [(0, 0), (5, 0), (30, 0), (5, 100), (5, -100)] {
+            assert_eq!(stick(128, 127, dz, curve), (0, 0));
+            assert_eq!(stick(255, 128, dz, curve).0, 32767);
+            assert_eq!(stick(0, 128, dz, curve).0, -32767);
+            assert_eq!(stick(128, 0, dz, curve).1, 32767);
+            assert_eq!(stick(127, 255, dz, curve).1, -32767);
         }
-        assert_eq!(stick(140, 128, 10), (0, 0));
-        assert!(stick(145, 128, 10).0 > 0);
+        assert_eq!(stick(140, 128, 10, 0), (0, 0));
+        assert!(stick(145, 128, 10, 0).0 > 0);
+    }
+
+    #[test]
+    fn curve_changes_the_middle_and_keeps_direction() {
+        let at = |curve| stick(190, 128, 0, curve).0;
+        assert!(at(100) < at(50) && at(50) < at(0) && at(0) < at(-50) && at(-50) < at(-100));
+        assert!((bend(0.5, 0, 100) - 0.25).abs() < 1e-4);
+        let (x, y) = stick(200, 55, 5, 80);
+        assert!((x - y).abs() < 200, "{x} {y}");
+        // У каждого стика своя кривая.
+        let c = Config { curve_right: 100, ..Default::default() };
+        let x = c.translate(&PadState { lx: 190, rx: 190, ..Default::default() });
+        assert!(x.rx < x.lx);
+    }
+
+    #[test]
+    fn trigger_travel() {
+        let c = Config::default();
+        assert!((0..=255).all(|v| c.trigger(v) == v));
+        let c = Config { trigger_start: 20, trigger_full: 60, ..Default::default() };
+        assert_eq!([0, 51, 102, 153, 255].map(|v| c.trigger(v)), [0, 0, 128, 255, 255]);
+        let x = c.translate(&PadState { l2: 40, r2: 160, ..Default::default() });
+        assert_eq!((x.lt, x.rt), (0, 255));
+    }
+
+    fn game(name: &str) -> Game {
+        Game { name: name.into(), exe: format!(r"D:\Games\{name}.exe"), set: Tune::default() }
+    }
+
+    #[test]
+    fn game_has_its_own_settings() {
+        let mut g = game("Hades");
+        g.set.vibration = 30;
+        g.set.remap.insert(Btn::Cross, Target::B);
+        let c = Config { vibration: 90, notify: false, games: vec![g.clone()], ..Default::default() };
+        let d = c.during(Some(&g.exe));
+        assert_eq!((d.vibration, d.target(Btn::Cross), d.notify), (30, Target::B, false));
+        assert_eq!(c.during(None), c);
+        assert_eq!(c.during(Some(r"D:\other.exe")), c);
+        let mut back = d;
+        back.put(&c.tune());
+        assert_eq!(back, c);
+    }
+
+    #[test]
+    fn damaged_game_does_not_lose_the_rest() {
+        let text = r#"{"games": [
+            {"name": "A", "exe": "a.exe", "set": {"vibration": 40, "effect": "Disco", "trigger_start": 99}},
+            {"name": "нет файла"},
+            {"name": "B", "exe": "b.exe"}]}"#;
+        let p = std::env::temp_dir().join(format!("stickmorph-games-{}.json", std::process::id()));
+        std::fs::write(&p, text).unwrap();
+        let c = Config::load(&p);
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(c.games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["A", "B"]);
+        let a = &c.games[0].set;
+        assert_eq!((a.vibration, a.effect, a.trigger_start, a.trigger_full), (40, Effect::Steady, 50, 100));
+        assert_eq!(c.games[1].set, Tune::default());
+    }
+
+    #[test]
+    fn gyro_works_only_while_held() {
+        let c = Config { gyro_mouse: true, ..Default::default() };
+        let mut s = PadState { l2: 200, ..Default::default() };
+        assert!(c.gyro_rules(&s).is_some());
+        s.l2 = 0;
+        assert!(c.gyro_rules(&s).is_none());
+        assert!(Config { gyro_hold: Hold::Always, ..c.clone() }.gyro_rules(&s).is_some());
+        let c = Config { gyro_hold: Hold::R1, ..c };
+        s.set(Btn::R1, true);
+        assert!(c.gyro_rules(&s).is_some() && Config::default().gyro_rules(&s).is_none());
     }
 
     #[test]

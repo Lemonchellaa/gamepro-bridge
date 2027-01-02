@@ -195,6 +195,20 @@ mod tests {
     }
 
     #[test]
+    fn gyro_lies_right_before_the_accelerometer() {
+        for (dualsense, link) in
+            [(false, Link::Usb), (false, Link::Bluetooth), (true, Link::Usb), (true, Link::Bluetooth)]
+        {
+            let p = Protocol::new(link, dualsense, false);
+            let (id, at) = p.motion();
+            let mut r = [0u8; 78];
+            r[0] = id;
+            (r[at - 6], r[at - 4], r[at - 2]) = (1, 2, 3);
+            assert_eq!(p.parse(&r).unwrap().gyro, Some([1, 2, 3]), "{dualsense} {link:?}");
+        }
+    }
+
+    #[test]
     fn counter_goes_round() {
         let p = Protocol::new(Link::Bluetooth, true, true);
         assert_eq!(p.greeting().unwrap()[1], 0);

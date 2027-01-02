@@ -78,6 +78,8 @@ pub struct PadState {
     pub battery: Option<u8>,
     pub charging: bool,
     pub touch: [Option<Finger>; 2],
+    /// Скорость поворота, как её прислал геймпад: наклон вперёд-назад, поворот влево-вправо, крен.
+    pub gyro: Option<[i16; 3]>,
 }
 
 impl Default for PadState {
@@ -93,6 +95,7 @@ impl Default for PadState {
             battery: None,
             charging: false,
             touch: [None; 2],
+            gyro: None,
         }
     }
 }
@@ -142,6 +145,11 @@ impl PadState {
     }
 }
 
+/// Три оси датчика движения.
+pub(crate) fn axes(d: &[u8]) -> [i16; 3] {
+    [0, 2, 4].map(|i| i16::from_le_bytes([d[i], d[i + 1]]))
+}
+
 /// Четыре байта пальца; `bottom` — нижняя строка тачпада.
 pub(crate) fn finger(f: &[u8], bottom: u16) -> Option<Finger> {
     (f[0] & 0x80 == 0).then(|| Finger {
@@ -167,6 +175,7 @@ pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
         let level = d[29] & 0x0F;
         s.charging = d[29] & 0x10 != 0;
         s.battery = Some(if level >= 10 { 100 } else { level * 10 + 5 });
+        s.gyro = Some(axes(&d[12..18]));
         // Отсчётов тачпада бывает до четырёх по 9 байт, последний самый свежий.
         let last = match d.get(32) {
             Some(n @ 1..=4) => 33 + 9 * (*n as usize - 1),
@@ -242,6 +251,8 @@ mod tests {
             assert_eq!(s.value(b), 0, "{b:?}");
         }
         assert_eq!((s.battery, s.charging), (Some(75), true));
+        r[15..21].copy_from_slice(&[0x52, 0x01, 0xFD, 0xFA, 0, 0]);
+        assert_eq!(parse_input(Link::Bluetooth, &r).unwrap().gyro, Some([338, -1283, 0]));
     }
 
     #[test]

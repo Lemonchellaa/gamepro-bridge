@@ -50,6 +50,27 @@ impl Battery {
     }
 }
 
+/// Решает, когда предупредить о разрядке: один раз на 15 % и ещё раз на 5 %.
+#[derive(Debug, Default)]
+pub struct Alarm {
+    /// Ступень, о которой человек уже знает.
+    known: Option<u8>,
+}
+
+impl Alarm {
+    pub fn due(&mut self, shown: u8, charging: bool) -> bool {
+        let step = match shown {
+            0..=5 => 0,
+            6..=15 => 1,
+            _ => 2,
+        };
+        // Заряд при подключении уже показало уведомление о нём.
+        let fell = self.known.is_some_and(|k| step < k);
+        self.known = Some(step);
+        fell && !charging
+    }
+}
+
 /// Заряд для журнала: прямо из отчёта геймпада, без сглаживания.
 pub fn note(raw: Option<(u8, bool)>) -> String {
     match raw {
@@ -68,6 +89,20 @@ mod tests {
         assert_eq!(note(Some((45, false))), "заряд 45 %");
         assert_eq!(note(Some((100, true))), "заряд 100 %, заряжается");
         assert_eq!(note(None), "заряд неизвестен");
+    }
+
+    #[test]
+    fn alarm_rings_once_per_step() {
+        let mut a = Alarm::default();
+        let mut ring = |all: &[u8], charging| all.iter().filter(|v| a.due(**v, charging)).count();
+        assert_eq!(ring(&[35, 25, 25], false), 0);
+        assert_eq!(ring(&[15, 15, 15], false), 1);
+        assert_eq!(ring(&[5, 5], false), 1);
+        // На зарядке молчит, после неё предупреждает заново.
+        assert_eq!(ring(&[5, 15, 25, 15], true), 0);
+        assert_eq!(ring(&[25, 15], false), 1);
+        // Подключили уже разряженным: о заряде сказало уведомление о подключении.
+        assert!(!Alarm::default().due(5, false));
     }
 
     /// По отсчёту в секунду; возвращает всё, что было показано, без повторов подряд.

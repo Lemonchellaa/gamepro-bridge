@@ -1,6 +1,6 @@
 //! Протокол DualSense: разбор входных отчётов и сборка выходных. Раскладка отчётов — как в драйвере Linux.
 
-use crate::ds4::{crc32, finger, Btn, Link, Output, PadState};
+use crate::ds4::{axes, crc32, finger, Btn, Link, Output, PadState};
 
 /// Обязательная метка отчёта Bluetooth, смысл неизвестен.
 const TAG: u8 = 0x10;
@@ -20,6 +20,7 @@ pub fn parse_input(link: Link, r: &[u8]) -> Option<PadState> {
     s.set_buttons(&d[7..10]);
     s.set(Btn::Touch, d[9] & 0x02 != 0);
     s.touch = [32, 36].map(|i| finger(&d[i..i + 4], 1079));
+    s.gyro = Some(axes(&d[15..21]));
     let level = (d[52] & 0x0F).min(10);
     let percent = (level * 10 + 5).min(100);
     (s.battery, s.charging) = match d[52] >> 4 {

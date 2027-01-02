@@ -1,8 +1,11 @@
 pub mod battery;
 pub mod config;
+pub mod drift;
 pub mod ds4;
 pub mod ds5;
 pub mod engine;
+pub mod games;
+pub mod gyro;
 pub mod hid;
 pub mod hidhide;
 pub mod lang;

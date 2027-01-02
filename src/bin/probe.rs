@@ -49,6 +49,9 @@ fn main() -> anyhow::Result<()> {
     if arg == "rumble" {
         return rumble(&pad);
     }
+    if arg == "gyro" {
+        return gyro(&pad);
+    }
     let run = Duration::from_secs(arg.parse().unwrap_or(3));
     let (t, mut n, mut bad, mut last, mut gap) = (Instant::now(), 0u32, 0u32, None, Duration::ZERO);
     let mut buf = vec![0u8; pad.input_len.max(78)];
@@ -74,6 +77,33 @@ fn main() -> anyhow::Result<()> {
         }
     }
     println!("отчётов={n} id={:#x} ошибок CRC={bad} макс. пауза={gap:?}", buf[0]);
+    Ok(())
+}
+
+/// Гироскоп: 10 секунд, по строке в полсекунды — среднее и разброс по каждой оси. Ничего не отправляет.
+fn gyro(pad: &hid::Pad) -> anyhow::Result<()> {
+    let mut buf = vec![0u8; pad.input_len.max(78)];
+    let (full, off) = pad.proto.motion();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        let (t, mut n, mut sum) = (Instant::now(), 0i64, [0i64; 6]);
+        let (mut lo, mut hi) = ([i16::MAX; 6], [i16::MIN; 6]);
+        while t.elapsed() < Duration::from_millis(500) {
+            if pad.read(&mut buf, Duration::from_millis(100))? == 0 || buf[0] != full {
+                continue;
+            }
+            n += 1;
+            // Три оси гироскопа лежат прямо перед акселерометром.
+            for i in 0..6 {
+                let v = i16::from_le_bytes([buf[off - 6 + i * 2], buf[off - 5 + i * 2]]);
+                (sum[i], lo[i], hi[i]) = (sum[i] + v as i64, lo[i].min(v), hi[i].max(v));
+            }
+        }
+        let show = |i: usize| format!("{} ({}..{})", sum[i] / n.max(1), lo[i], hi[i]);
+        let (g, a) = ([0, 1, 2].map(show), [3, 4, 5].map(show));
+        println!("отчётов {n}  гироскоп {}  акселерометр {}", g.join(" "), a.join(" "));
+    }
+    println!("калибровка: {:02x?}", pad.feature(if pad.link == Link::Usb { 0x02 } else { 0x05 }, 41));
     Ok(())
 }
 

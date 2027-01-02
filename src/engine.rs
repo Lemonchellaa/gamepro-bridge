@@ -1,8 +1,9 @@
 //! Рабочие потоки: геймпад → Xbox 360 и вибрация обратно.
 
-use crate::battery::{self, Battery};
+use crate::battery::{self, Alarm, Battery};
 use crate::config::Config;
 use crate::ds4::{Btn, Link, Output, PadState};
+use crate::gyro::Gyro;
 use crate::lang::trf;
 use crate::light::{clock, Now};
 use crate::log::log;
@@ -10,7 +11,7 @@ use crate::model::{Model, PadInfo};
 use crate::run::{boost_thread, lock, Signal};
 use crate::touch::{self, Mouse};
 use crate::usbip::VirtualPad;
-use crate::{hid, hidhide};
+use crate::{games, hid, hidhide};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -49,6 +50,8 @@ const MOTOR_REPEAT: Duration = Duration::from_secs(1);
 const LIGHT_REPEAT: Duration = Duration::from_secs(3);
 /// Как часто проверять остальное (заряд, зависшая вибрация), если сигналов нет.
 const IDLE: Duration = Duration::from_millis(250);
+/// Как часто смотреть, не запущена ли игра со своими настройками.
+const GAMES_EVERY: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motor {
@@ -64,6 +67,8 @@ pub struct Status {
     pub state: PadState,
     pub motors: (u8, u8),
     pub error: Option<String>,
+    /// Путь игры, чей профиль сейчас действует.
+    pub game: Option<String>,
 }
 
 impl Status {
@@ -71,18 +76,26 @@ impl Status {
     pub fn differs(&self, old: &Self) -> bool {
         let (a, b) = (&self.state, &old.state);
         let axes = |s: &PadState| [s.lx, s.ly, s.rx, s.ry, s.l2, s.r2];
-        let still = |s: &PadState| PadState { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, ..*s };
+        let still = |s: &PadState| PadState { lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, gyro: None, ..*s };
         axes(a).iter().zip(axes(b)).any(|(x, y)| x.abs_diff(y) > 2)
             || still(a) != still(b)
             || (self.link, self.xbox, self.motors) != (old.link, old.xbox, old.motors)
-            || self.error != old.error
+            || (&self.error, &self.game) != (&old.error, &old.game)
     }
 }
 
-/// Геймпад подключился или отключился.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    On,
+    Off,
+    /// Скоро разрядится.
+    Low,
+}
+
+/// О чём сказать человеку.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notice {
-    pub on: bool,
+    pub event: Event,
     pub model: Model,
     pub link: Link,
     /// Последний известный заряд.
@@ -92,7 +105,12 @@ pub struct Notice {
 
 #[derive(Default)]
 struct Shared {
+    /// Все настройки вместе с профилями, как в файле.
+    all: Mutex<Config>,
+    /// Те, что действуют сейчас: общие или запущенной игры.
     cfg: Mutex<Config>,
+    /// Путь запущенной игры с профилем.
+    game: Mutex<Option<String>>,
     status: Mutex<Status>,
     test: Mutex<Option<(Motor, Instant)>>,
     virt: Mutex<Option<VirtualPad>>,
@@ -111,24 +129,36 @@ struct Shared {
 
 pub struct Engine {
     shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
     notices: Option<mpsc::Receiver<Notice>>,
 }
 
 impl Engine {
     pub fn start(cfg: Config) -> Self {
         let (tx, rx) = mpsc::channel();
-        let shared = Shared { cfg: Mutex::new(cfg), notices: Mutex::new(Some(tx)), ..Default::default() };
+        let shared = Shared {
+            cfg: Mutex::new(cfg.clone()),
+            all: Mutex::new(cfg),
+            notices: Mutex::new(Some(tx)),
+            ..Default::default()
+        };
         let shared = Arc::new(shared);
-        let s = shared.clone();
-        Self { shared, worker: Some(std::thread::spawn(move || s.work())), notices: Some(rx) }
+        let (pad, games) = (shared.clone(), shared.clone());
+        let workers = vec![std::thread::spawn(move || pad.work()), std::thread::spawn(move || games.watch_games())];
+        Self { shared, workers, notices: Some(rx) }
     }
 
     /// Неподвижное состояние для снимков окна, без геймпада.
     #[cfg(feature = "demo")]
     pub fn demo(cfg: Config, status: Status) -> Self {
-        let shared = Shared { cfg: Mutex::new(cfg), status: Mutex::new(status), ..Default::default() };
-        Self { shared: Arc::new(shared), worker: None, notices: None }
+        let shared = Shared {
+            cfg: Mutex::new(cfg.during(status.game.as_deref())),
+            all: Mutex::new(cfg),
+            game: Mutex::new(status.game.clone()),
+            status: Mutex::new(status),
+            ..Default::default()
+        };
+        Self { shared: Arc::new(shared), workers: Vec::new(), notices: None }
     }
 
     /// События о подключении; отдаются один раз.
@@ -137,16 +167,23 @@ impl Engine {
     }
 
     pub fn status(&self) -> Status {
-        lock(&self.shared.status).clone()
+        let game = lock(&self.shared.game).clone();
+        Status { game, ..lock(&self.shared.status).clone() }
     }
 
+    /// Все настройки вместе с профилями игр.
     pub fn config(&self) -> Config {
+        lock(&self.shared.all).clone()
+    }
+
+    /// Настройки, которые действуют прямо сейчас.
+    pub fn current(&self) -> Config {
         lock(&self.shared.cfg).clone()
     }
 
     pub fn set_config(&self, c: &Config) {
-        *lock(&self.shared.cfg) = c.clone();
-        self.shared.wake.set();
+        *lock(&self.shared.all) = c.clone();
+        self.shared.choose_config();
     }
 
     pub fn test_motor(&self, m: Motor) {
@@ -157,7 +194,7 @@ impl Engine {
     /// Останавливает моторы и отключает виртуальный геймпад.
     pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        if let Some(w) = self.worker.take() {
+        for w in self.workers.drain(..) {
             let _ = w.join();
         }
     }
@@ -195,6 +232,34 @@ fn pause_before(old: Output, new: Output) -> Duration {
 impl Shared {
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Берёт настройки запущенной игры или общие.
+    fn choose_config(&self) {
+        let all = lock(&self.all);
+        let now = all.during(lock(&self.game).as_deref());
+        *lock(&self.cfg) = now;
+        drop(all);
+        self.wake.set();
+    }
+
+    fn watch_games(&self) {
+        let mut looked: Option<Instant> = None;
+        while !self.stopping() {
+            if looked.is_none_or(|t| t.elapsed() >= GAMES_EVERY) {
+                looked = Some(Instant::now());
+                let list = lock(&self.all).games.clone();
+                let old = lock(&self.game).clone();
+                let new = games::active(&list, old.as_deref());
+                if new != old {
+                    let name = list.iter().find(|g| Some(&g.exe) == new.as_ref()).map(|g| g.name.as_str());
+                    log(&format!("профиль: {}", name.unwrap_or("общий")));
+                    *lock(&self.game) = new;
+                    self.choose_config();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     fn work(self: Arc<Self>) {
@@ -308,10 +373,10 @@ impl Shared {
         }
     }
 
-    fn tell(&self, on: bool, pad: &hid::Pad, charge: Option<(u8, bool)>) {
+    fn tell(&self, event: Event, pad: &hid::Pad, charge: Option<(u8, bool)>) {
         if let Some(tx) = lock(&self.notices).as_ref() {
             let (battery, charging) = (charge.map(|c| c.0), charge.is_some_and(|c| c.1));
-            let _ = tx.send(Notice { on, model: pad.info.model, link: pad.link, battery, charging });
+            let _ = tx.send(Notice { event, model: pad.info.model, link: pad.link, battery, charging });
         }
     }
 
@@ -358,7 +423,7 @@ impl Shared {
         let mut told = false;
         self.live.store(false, Ordering::Relaxed);
         self.silent.store(false, Ordering::Relaxed);
-        let mut mouse = Mouse::default();
+        let (mut mouse, mut gyro, mut alarm) = (Mouse::default(), Gyro::default(), Alarm::default());
         let start = Instant::now();
         while !self.stopping() {
             match pad.read(&mut buf, Duration::from_millis(100)) {
@@ -372,7 +437,7 @@ impl Shared {
                             || (pad.link == Link::Bluetooth || quiet > KEEP_VIRTUAL) && !reports_held());
                     if gone && told {
                         told = false;
-                        self.tell(false, &pad, charge);
+                        self.tell(Event::Off, &pad, charge);
                     }
                     if gone && quiet > KEEP_VIRTUAL && self.live.swap(false, Ordering::Relaxed) {
                         self.drop_virtual();
@@ -405,27 +470,40 @@ impl Shared {
                         // Краткий отчёт без заряда: немного ждём полный.
                         if !told && (charge.is_some() || start.elapsed() > FULL) {
                             told = true;
-                            self.tell(true, &pad, charge);
+                            self.tell(Event::On, &pad, charge);
                         }
                         if fresh.elapsed() > STALE {
                             log(&format!("пауза связи {} мс", fresh.elapsed().as_millis()));
                         }
                         let dt = fresh.elapsed().as_secs_f32() * 1000.0;
                         fresh = Instant::now();
-                        let rules = lock(&self.cfg).touch_rules();
+                        let (rules, turn) = {
+                            let c = lock(&self.cfg);
+                            (c.touch_rules(), c.gyro_rules(&s))
+                        };
                         let pressed = s.value(Btn::Touch) > 0;
                         touch::send(&match rules {
                             Some(r) => mouse.step(s.touch, pressed, r, start.elapsed().as_millis() as u32, dt),
                             None => mouse.stop(),
                         });
+                        if let Some(a) = s.gyro.and_then(|g| gyro.step(g, turn, dt)) {
+                            touch::send(&[a]);
+                        }
                         self.apply(s, pad.link);
+                        if s.battery.is_some() {
+                            let shown = lock(&self.status).state.battery;
+                            if let Some(b) = shown.filter(|b| alarm.due(*b, s.charging)) {
+                                log(&format!("предупреждаю о разрядке: {}", battery::note(Some((b, false)))));
+                                self.tell(Event::Low, &pad, Some((b, false)));
+                            }
+                        }
                     } else if fresh.elapsed() > STALE {
                         // Отчётов нет или в них пусто (адаптер без геймпада): отпускаем всё.
                         touch::send(&mouse.stop());
                         self.apply(PadState::default(), pad.link);
                         if told && pad.proto.dongle && fresh.elapsed() > FULL {
                             told = false;
-                            self.tell(false, &pad, charge);
+                            self.tell(Event::Off, &pad, charge);
                         }
                         if pad.proto.dongle && looked.elapsed() > DONGLE_LOOK {
                             looked = Instant::now();
@@ -447,7 +525,7 @@ impl Shared {
             }
         }
         if told && !self.stopping() {
-            self.tell(false, &pad, charge);
+            self.tell(Event::Off, &pad, charge);
         }
         touch::send(&mouse.stop());
         self.apply(PadState::default(), pad.link);
