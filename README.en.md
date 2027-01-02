@@ -66,7 +66,7 @@ Gamepads with an Xbox (XInput) mode do not need this app because games already s
 <details>
 <summary><b>More about the drivers</b></summary>
 
-To open the driver list, click “Xbox 360” at the top of the window. The app installs tested versions from the authors’ pages, [usbip-win2](https://github.com/vadimgrn/usbip-win2) and [HidHide](https://github.com/nefarius/HidHide), and starts an installer only if its checksum matches. It never changes drivers that are already installed. You can also install them by hand.
+To open the driver list, click “Xbox 360” at the top of the window or open “Settings → Drivers”. The app installs tested versions from the authors’ pages, [usbip-win2](https://github.com/vadimgrn/usbip-win2) and [HidHide](https://github.com/nefarius/HidHide), and starts an installer only if its checksum matches. It never changes drivers that are already installed. You can also install them by hand.
 
 While the gamepad is hidden, games cannot see it without the app. Turn the switch off if you want to play without the app or remove it.
 
@@ -82,7 +82,7 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 
 <img src="docs/images/en/main.png" alt="Rumble">
 
-**Rumble**<br>Left and right motors work independently, strength goes from 0 to 150%. You can test them from the window.
+**Rumble**<br>Left and right motors work independently, strength goes from 0 to 150%. You can test them right in the settings.
 
 </td>
 <td width="50%" valign="top">
@@ -130,7 +130,7 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 
 <img src="docs/images/en/notify.png" alt="Gamepad notifications">
 
-**Notifications**<br>When the gamepad connects or disconnects, a card with its name and battery level appears in the corner of the screen, in the colors of the light. It does not take focus from the game. To turn it off, click the gamepad’s name in the window.
+**Notifications**<br>When the gamepad connects or disconnects, a card with its name and battery level appears in the corner of the screen, in the colors of the light. It does not take focus from the game. To turn it off, open “Settings → App”.
 
 </td>
 </tr>
@@ -194,9 +194,9 @@ About the gamepad
 <tr>
 <td width="50%" valign="top">
 
-<img src="docs/images/en/lang.png" alt="Choosing a language">
+<img src="docs/images/en/lang.png" alt="App settings">
 
-Choosing a language
+Language, theme and other app settings
 
 </td>
 <td width="50%" valign="top">
@@ -252,7 +252,7 @@ The PS button acts as the Xbox button and opens the Windows Game Bar. While the 
 <details>
 <summary><b>The cursor moves while I play</b></summary>
 
-Open the “Touchpad” tile and turn off “Mouse”.
+Open “Settings → Touchpad” and turn off “Mouse”.
 
 </details>
 
@@ -273,7 +273,7 @@ The gamepad does not report it any more precisely. Its reading wavers between tw
 <details>
 <summary><b>The window calls my gamepad GPS13B, but it is a different model</b></summary>
 
-Compatible gamepads introduce themselves as a DualShock 4, and the app cannot tell them apart. Click the name and choose “Other”. This does not affect how it works.
+Compatible gamepads introduce themselves as a DualShock 4, and the app cannot tell them apart. Open “Settings → Gamepad” and choose “Other”. This does not affect how it works.
 
 </details>
 

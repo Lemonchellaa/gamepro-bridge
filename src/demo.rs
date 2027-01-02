@@ -75,7 +75,7 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.10.0".into();
+    release.version = "0.12.0".into();
     release.notes = include_str!("../docs/releases/0.8.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
