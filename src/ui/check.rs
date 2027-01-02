@@ -17,11 +17,21 @@ pub struct Check {
     points: [Vec<(u8, u8)>; 2],
     /// Дрейф каждого стика в процентах; `None` — стик трогали.
     result: Option<[Option<f32>; 2]>,
+    /// Открыта вкладка «Связь».
+    pub link: bool,
 }
 
 impl App {
     pub(super) fn check(&mut self, ui: &mut Ui, r: Rect, st: &Status) {
         let pal = self.pal;
+        let tabs = Rect::from_min_max(pos2(r.right() - 300.0, r.top() + 20.0), pos2(r.right(), r.top() + 56.0));
+        let names = [tr("Кнопки и стики"), tr("Связь")];
+        if let Some(i) = self.choice(ui, tabs, "tabs", &names, self.check.link as usize) {
+            self.check = Check { link: i == 1, ..Check::default() };
+        }
+        if self.check.link {
+            return self.link(ui, r);
+        }
         if st.link.is_none() {
             self.check = Check::default();
             let text = tr("Подключите геймпад, и здесь будут видны нажатия и стики.");
