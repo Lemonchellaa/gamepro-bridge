@@ -4,7 +4,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 use stickmorph::log::log;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE, HWND, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE, HWND, RECT, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Security::Authorization::{
@@ -111,10 +111,45 @@ pub fn reveal() -> bool {
     true
 }
 
-/// Свёрнуто ли окно: тогда рисовать незачем.
-pub fn minimized() -> bool {
-    let h = find();
-    !h.is_null() && unsafe { IsIconic(h) != 0 }
+/// Не видно ли окна совсем: свёрнуто или целиком закрыто другим, например игрой на весь экран.
+pub fn unseen() -> bool {
+    /// Сквозь такие окна может быть видно нас: значок записи, счётчик кадров поверх экрана.
+    const GLASS: u32 = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
+    let ours = find();
+    if ours.is_null() {
+        return false;
+    }
+    unsafe {
+        let mut me = std::mem::zeroed();
+        if IsIconic(ours) != 0 {
+            return true;
+        }
+        if GetWindowRect(ours, &mut me) == 0 {
+            return false;
+        }
+        let mut above = GetWindow(ours, GW_HWNDPREV);
+        while !above.is_null() {
+            let (mut r, mut cloaked) = (std::mem::zeroed(), 0u32);
+            if IsWindowVisible(above) != 0
+                && IsIconic(above) == 0
+                && GetWindowLongW(above, GWL_EXSTYLE) as u32 & GLASS == 0
+                && GetWindowRect(above, &mut r) != 0
+                && covers(&r, &me)
+            {
+                // Спрятанные окна магазинных программ Windows считает видимыми.
+                DwmGetWindowAttribute(above, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
+                if cloaked == 0 {
+                    return true;
+                }
+            }
+            above = GetWindow(above, GW_HWNDPREV);
+        }
+    }
+    false
+}
+
+fn covers(big: &RECT, small: &RECT) -> bool {
+    big.left <= small.left && big.top <= small.top && big.right >= small.right && big.bottom >= small.bottom
 }
 
 fn autostart_command() -> std::io::Result<String> {

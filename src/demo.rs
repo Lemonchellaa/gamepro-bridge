@@ -87,7 +87,7 @@ pub fn shared() -> Shared {
         st.motors = (l.parse().unwrap(), r.parse().unwrap());
     }
     let mut release = Release::default();
-    release.version = "0.12.0".into();
+    release.version = "0.13.0".into();
     release.notes = include_str!("../docs/releases/0.8.0.md").into();
     let phase = match get("phase").as_deref() {
         Some("new") => Phase::Available(release),
@@ -124,7 +124,12 @@ pub fn shared() -> Shared {
         Some("new") => Vec::new(),
         kind => history(kind == Some("bad")),
     };
-    Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st, history))), updater: Updater::demo(phase), setup }
+    Shared {
+        engine: Arc::new(Mutex::new(Engine::demo(cfg, st, history))),
+        updater: Updater::demo(phase),
+        setup,
+        unseen: Default::default(),
+    }
 }
 
 /// Пара обычных дней; `bad` — с обрывами.
@@ -276,6 +281,10 @@ fn pace() -> f64 {
 /// Когда снимать: после всех нажатий или в `start`, чтобы записать их сами.
 fn length() -> f64 {
     number("start").unwrap_or(1.5 + points().len() as f64 * pace())
+}
+
+pub fn still() -> bool {
+    number("still") == Some(1.0)
 }
 
 pub fn clicks(time: f64, raw: &mut eframe::egui::RawInput) {

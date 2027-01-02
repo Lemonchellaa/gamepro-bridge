@@ -10,6 +10,7 @@ mod widgets;
 mod window;
 
 use eframe::egui;
+use std::sync::atomic::AtomicBool;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use stickmorph::lang::{tr, trf};
@@ -27,6 +28,8 @@ pub struct Shared {
     pub engine: Arc<Mutex<Engine>>,
     pub updater: Arc<Updater>,
     pub setup: Arc<Setup>,
+    /// Окно свёрнуто или закрыто другим, рисовать незачем.
+    pub unseen: Arc<AtomicBool>,
 }
 
 fn main() {
@@ -76,8 +79,12 @@ fn app() {
 
     let cfg = Config::load(&Config::path());
     cfg.apply_lang();
-    let shared =
-        Shared { engine: Arc::new(Mutex::new(Engine::start(cfg))), updater: Updater::start(), setup: Setup::new() };
+    let shared = Shared {
+        engine: Arc::new(Mutex::new(Engine::start(cfg))),
+        updater: Updater::start(),
+        setup: Setup::new(),
+        unseen: Default::default(),
+    };
     tray::spawn(shared.clone());
     toast::spawn(shared.clone());
 

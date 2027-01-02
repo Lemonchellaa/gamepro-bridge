@@ -13,6 +13,8 @@ const FUN: Duration = Duration::from_millis(2500);
 /// Столько мурчит после поглаживания.
 const PURR: Duration = Duration::from_millis(2200);
 const WEAK: u8 = 15;
+/// Моргает раз в столько секунд.
+const BLINK: f32 = 4.3;
 /// Мягкая пружина для тела: желе, а не кнопка.
 const JELLY: Kind = SLOW;
 
@@ -104,6 +106,16 @@ impl Default for Pet {
     }
 }
 
+/// Через сколько нужен следующий кадр: спит питомец медленно, чаще рисуем только прыжки и моргание.
+fn pause(mood: Mood, time: f32) -> Duration {
+    let beat = time % BLINK;
+    match mood {
+        Mood::Away | Mood::Nap => Duration::from_millis(80),
+        Mood::Calm if beat > 0.6 => Duration::from_secs_f32((BLINK - beat).clamp(0.01, 0.066)),
+        _ => Duration::from_millis(33),
+    }
+}
+
 fn within(t: Option<Instant>, long: Duration) -> bool {
     t.is_some_and(|t| t.elapsed() < long)
 }
@@ -155,13 +167,14 @@ impl App {
         } else {
             self.pet.turn = Spring::at(1.0);
         }
-        // Пока окно впереди, питомец живой; за спиной у игры он замирает и процессор не тратит.
+        // Пока окно впереди, питомец живой; за спиной у других окон он замирает и процессор не тратит.
         let seen = ui.input(|i| i.focused) || cfg!(feature = "demo");
-        if alive && seen {
-            let pause = if mood.asleep() { 50 } else { 30 };
-            ui.ctx().request_repaint_after(Duration::from_millis(pause));
+        if self.shared.unseen.load(Relaxed) {
+            // Кадр попросит `watch`, когда окно снова покажется.
+        } else if alive && seen {
+            repaint_after(ui.ctx(), pause(mood, ui.input(|i| i.time) as f32));
         } else {
-            ui.ctx().request_repaint_after(Duration::from_secs(5));
+            repaint_after(ui.ctx(), Duration::from_secs(5));
         }
         let time = if alive { ui.input(|i| i.time) as f32 } else { 0.0 };
         let wave = |speed: f32| (time * speed).sin();
@@ -184,12 +197,8 @@ impl App {
         let shake = if mood == Mood::Shake { vec2(wave(61.0), wave(47.0)) * 2.2 } else { Vec2::ZERO };
         let down = m.on("pet low", mood.asleep() || mood == Mood::Tired, SLOW);
         let o = home + shake + vec2(0.0, 7.0 * down - 9.0 * jump + 5.0 * press);
-        let tilt = match mood {
-            Mood::Love => 0.14 * wave(6.0),
-            Mood::Play => 0.07 * wave(7.0),
-            _ => 0.0,
-        };
-        let tilt = m.to("pet tilt", tilt, FAST);
+        // Пружина держит размах, а не само качание: иначе она никогда не остановится и кадры пойдут без паузы.
+        let tilt = 0.14 * m.on("pet sway", mood == Mood::Love, SLOW) * wave(6.0) + 0.07 * hop * wave(7.0);
 
         // Тень остаётся на земле и сжимается, когда он подпрыгнул.
         let p = ui.painter().with_clip_rect(card);
@@ -269,7 +278,7 @@ fn face(p: &Painter, o: Pos2, mood: Mood, ink: Color32, tilt: f32, time: f32) {
         })
     };
     // Моргает раз в несколько секунд, иногда дважды.
-    let beat = time % 4.3;
+    let beat = time % BLINK;
     let blink = [0.0, 0.32].iter().map(|t| ((beat - t - 0.09).abs() / 0.09).min(1.0)).fold(1.0, f32::min);
     let blink = if time == 0.0 { 1.0 } else { blink };
     for x in [-14.0, 14.0] {
@@ -388,6 +397,14 @@ mod tests {
         assert_eq!(Mood::of(Around { playing: true, shaking: true, ..on }), Mood::Shake);
         // Погладить можно и спящего.
         assert_eq!(Mood::of(Around { stroked: true, ..Default::default() }), Mood::Love);
+    }
+
+    #[test]
+    fn frames_come_only_as_often_as_needed() {
+        let ms = |mood, time| pause(mood, time).as_millis();
+        assert_eq!((ms(Mood::Nap, 1.0), ms(Mood::Calm, 2.0), ms(Mood::Play, 2.0)), (80, 66, 33));
+        // Моргание не пропускаем: кадр приходится на его начало.
+        assert!(ms(Mood::Calm, BLINK - 0.02) <= 20 && ms(Mood::Calm, 0.1) == 33);
     }
 
     #[test]

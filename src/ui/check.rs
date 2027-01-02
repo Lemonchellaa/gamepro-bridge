@@ -39,7 +39,7 @@ impl App {
             return;
         }
         // Показываем и самое мелкое дрожание, которое в остальном окне не важно.
-        ui.ctx().request_repaint_after(Duration::from_millis(33));
+        repaint_after(ui.ctx(), Duration::from_millis(33));
         let s = st.state;
         self.check.pressed.extend(Btn::ALL.into_iter().filter(|b| s.value(*b) > 64));
         for (i, (name, at)) in

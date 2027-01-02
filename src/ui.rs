@@ -13,6 +13,7 @@ use crate::widgets::{self as w, bold, c, mix, plain, wide, Icon, Motion, N};
 use crate::{tray, window, Shared};
 use eframe::egui::*;
 use settings::{half, Section};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use stickmorph::config::{default_target, Config, Target, Tune};
@@ -275,6 +276,11 @@ impl App {
     }
 }
 
+/// Просит следующий кадр через `pause`. Сам egui вычитает из срока время кадра и рисует чаще, чем просили.
+fn repaint_after(ctx: &Context, pause: Duration) {
+    ctx.request_repaint_after(pause + Duration::from_secs_f32(ctx.input(|i| i.predicted_dt)));
+}
+
 /// Как часто смотреть, не поставили ли драйверы без нас.
 const DRIVERS_EVERY: Duration = Duration::from_secs(3);
 
@@ -286,14 +292,28 @@ fn watch(ctx: Context, shared: Shared, alive: Weak<()>) {
         let mut last = look();
         #[cfg_attr(feature = "demo", allow(unused_mut))]
         let mut checked = Instant::now();
+        #[cfg(not(feature = "demo"))]
+        let watching = true;
+        // Снимкам чужие окна не мешают.
+        #[cfg(feature = "demo")]
+        let watching = crate::demo::still();
         while alive.strong_count() > 0 {
             std::thread::sleep(Duration::from_millis(33));
             if cfg!(not(feature = "demo")) && checked.elapsed() > DRIVERS_EVERY {
                 shared.setup.refresh();
                 checked = Instant::now();
             }
+            // Пока окна не видно, не рисуем и смотрим реже: процессор нужен игре.
+            if watching && window::unseen() {
+                shared.unseen.store(true, Relaxed);
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            if shared.unseen.swap(false, Relaxed) {
+                ctx.request_repaint();
+            }
             let new = look();
-            if (new.1 != last.1 || new.2 != last.2 || new.0.differs(&last.0)) && !window::minimized() {
+            if new.1 != last.1 || new.2 != last.2 || new.0.differs(&last.0) {
                 last = new;
                 ctx.request_repaint();
             }
@@ -375,7 +395,10 @@ impl eframe::App for App {
         #[cfg(feature = "demo")]
         {
             self.unsaved = false;
-            ctx.request_repaint();
+            // С `still=1` кадры рисуются как в настоящей программе: так меряют нагрузку.
+            if !crate::demo::still() {
+                ctx.request_repaint();
+            }
             let shot = ctx.input(|i| {
                 i.events.iter().find_map(|e| match e {
                     Event::Screenshot { image, .. } => Some(image.clone()),
@@ -395,13 +418,13 @@ impl eframe::App for App {
             self.save();
         }
         let light = status.link.and(self.cfg.light_frame(status.state.battery, status.state.charging));
-        if ctx.input(|i| i.viewport().minimized == Some(true)) {
-            return; // свёрнутое окно никто не видит, Windows попросит кадр сама
+        if self.shared.unseen.load(Relaxed) || ctx.input(|i| i.viewport().minimized == Some(true)) {
+            return; // окна никто не видит, `watch` попросит кадр, когда оно покажется
         }
         if self.motion.moving || (status.motors != (0, 0) && self.motion.enabled) {
             ctx.request_repaint();
         } else if let Some(t) = light.or(self.testing.map(|_| Duration::from_millis(50))) {
-            ctx.request_repaint_after(t);
+            repaint_after(ctx, t);
         }
     }
 

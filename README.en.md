@@ -8,7 +8,7 @@ Your PlayStation gamepad becomes an Xbox 360 controller in any Windows game.<br>
 
 <a href="https://github.com/Lemonchellaa/stickmorph/releases/latest/download/Stickmorph.exe"><img src="docs/images/en/download.png" height="54" alt="Download for Windows"></a>
 
-<sub>Windows 10 and 11. Free, a single 3.8 MB file.</sub>
+<sub>Windows 10 and 11. Free, a single 4.4 MB file.</sub>
 
 [![version](https://img.shields.io/github/v/release/Lemonchellaa/stickmorph?label=version&color=4D8DFF)](https://github.com/Lemonchellaa/stickmorph/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/Lemonchellaa/stickmorph/total?label=downloads&color=4FB35A)](https://github.com/Lemonchellaa/stickmorph/releases)
@@ -70,7 +70,7 @@ To open the driver list, click “Xbox 360” at the top of the window or open �
 
 While the gamepad is hidden, games cannot see it without the app. Turn the switch off if you want to play without the app or remove it.
 
-Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
+Settings (`config.json`), the connection history (`history.json`) and the log (`bridge.log`) are stored next to the app.
 
 </details>
 
@@ -98,14 +98,14 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 
 <img src="docs/images/en/panel-touch.png" alt="Touchpad as a mouse">
 
-**Touchpad as a mouse**<br>Move the cursor, click, drag, and scroll with two fingers. Cursor and scroll speed are adjustable.
+**Touchpad as a mouse**<br>Move the cursor, click, drag, and scroll with two fingers. You can also steer the cursor with the gyroscope by tilting the gamepad.
 
 </td>
 <td width="50%" valign="top">
 
 <img src="docs/images/en/remap.png" alt="Your own buttons">
 
-**Your own buttons**<br>Remap any of them, including the triggers and the touchpad press. Stick dead zone is adjustable.
+**Your own buttons**<br>Remap any of them, including the triggers and the touchpad press.
 
 </td>
 </tr>
@@ -114,7 +114,7 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 
 <img src="docs/images/en/low.png" alt="Battery">
 
-**Battery**<br>See the charge in the window. At 30% and below the light starts to pulse.
+**Battery**<br>See the charge in the window. At 30% and below the light starts to pulse, and at 15% and 5% you get a warning.
 
 </td>
 <td width="50%" valign="top">
@@ -122,6 +122,38 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 <img src="docs/images/en/hide.png" alt="One gamepad in games">
 
 **One gamepad in games**<br>A single switch hides the real one, so games see only the Xbox 360.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/pet.png" alt="Sticky the pet">
+
+**Sticky the pet**<br>Lives on the main screen: sleeps while the gamepad is off, cheers when you play and gets sad when the battery runs low. You can pet it.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/games.png" alt="Game profiles">
+
+**Game profiles**<br>Each game gets its own buttons, rumble, lighting and sticks. The profile turns on by itself when the game is running.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/check.png" alt="Gamepad test">
+
+**Gamepad test**<br>Shows every button, stick and trigger live, measures stick drift and keeps a history of dropouts.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/images/en/sticks.png" alt="Sticks and triggers">
+
+**Sticks and triggers**<br>Sensitivity of each stick, the dead zone, and the point where a trigger counts as fully pressed.
 
 </td>
 </tr>
@@ -139,6 +171,8 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 Also:
 
 - games do not notice Bluetooth dropouts of up to 2 seconds because the virtual controller stays connected;
+- a gamepad left idle turns itself off to save the battery, and you choose after how long;
+- all settings and profiles can be saved to a file and moved to another computer;
 - the app finds new versions by itself, installs them only when you agree, and restores the previous one if the new one fails to start;
 - light and dark themes, English, Ukrainian and Russian, starting with Windows and running from the tray.
 
@@ -218,9 +252,9 @@ Waiting for the gamepad
 | Memory in the tray | **2.5 MB** | 75 MB |
 | Memory with the window open | **44–46 MB** | 73 MB |
 | CPU in the tray, one core | **0.6%** | 28% |
-| CPU with the window open, one core | **0.7%** | 16–31% |
+| CPU with the window open, one core | **0.7%**, with the pet 3–6% | 16–31% |
 
-DS4Windows does more: gyro, macros, profiles and several gamepads at once. Stickmorph is simpler and lighter.
+DS4Windows does more: macros and several gamepads at once. Stickmorph is simpler and lighter.
 
 <details>
 <summary><b>How this was measured</b></summary>
@@ -229,6 +263,7 @@ DS4Windows does more: gyro, macros, profiles and several gamepads at once. Stick
 - Memory is shown as Task Manager reports it. The DS4Windows figure adds up two processes: the app itself and VIIPER, which creates the virtual controller.
 - Stickmorph memory was measured right after starting, DS4Windows in the tray after minimizing its window. Once you close the Stickmorph window to the tray, Task Manager shows about 2 MB, but 60–70 MB stays committed. DS4Windows has 168 MB committed in the tray.
 - Stickmorph CPU load was counted in processor cycles: the usual Windows time counter is too coarse for it and showed anything from 0 to 3%. DS4Windows was measured with that usual counter.
+- The pet arrived in version 0.12.0 and was measured separately on January 2, 2027, without a gamepad. It only moves while the main screen is open and the window is in front. When a game covers the whole window, the app draws nothing.
 - Each measurement lasted only 8 seconds, and results will differ on other PCs.
 
 </details>
