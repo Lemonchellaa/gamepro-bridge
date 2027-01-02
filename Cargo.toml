@@ -31,6 +31,9 @@ sha2 = "0.10"
 eframe = { version = "0.31", default-features = false, features = ["glow"] }
 tray-icon = "0.21"
 
+[build-dependencies]
+png = "0.18"
+
 [dependencies.windows-sys]
 version = "0.59"
 features = [

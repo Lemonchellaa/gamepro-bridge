@@ -6,6 +6,8 @@ on:
     paths: &code
       - 'src/**'
       - 'examples/**'
+      - 'tests/**'
+      - 'build.rs'
       - 'assets/**'
       - 'Cargo.*'
       - '.cargo/**'

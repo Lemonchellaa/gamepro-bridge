@@ -24,6 +24,8 @@ pub enum Action {
 pub struct Rules {
     /// Скорость курсора, 1.0 — обычная.
     pub speed: f32,
+    /// Скорость прокрутки, 1.0 — обычная.
+    pub scroll: f32,
     /// Щелчок касанием.
     pub tap: bool,
     /// Щелчок нажатием на тачпад.
@@ -94,8 +96,8 @@ impl Mouse {
                 // Содержимое едет за пальцами, как на тачпаде ноутбука.
                 (2, [a, b]) => {
                     let (x, y) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-                    let up = take(&mut self.wheel[1], y * r.speed, WHEEL_STEP);
-                    let side = take(&mut self.wheel[0], -x * r.speed, WHEEL_STEP);
+                    let up = take(&mut self.wheel[1], y * r.scroll, WHEEL_STEP);
+                    let side = take(&mut self.wheel[0], -x * r.scroll, WHEEL_STEP);
                     if up != 0 && y.abs() >= x.abs() {
                         out.push(Action::Wheel(up));
                     } else if side != 0 && x.abs() > y.abs() {
@@ -162,7 +164,7 @@ mod tests {
     use super::*;
     use Action::*;
 
-    const RULES: Rules = Rules { speed: 1.0, tap: true, press: true };
+    const RULES: Rules = Rules { speed: 1.0, scroll: 1.0, tap: true, press: true };
 
     fn f(id: u8, x: u16, y: u16) -> Option<Finger> {
         Some(Finger { id, x, y })
@@ -212,12 +214,16 @@ mod tests {
     #[test]
     fn two_fingers_scroll_and_leftover_finger_stays_put() {
         let mut m = Mouse::default();
-        let mut a = Vec::new();
-        for i in 0..20u16 {
-            a.extend(m.step([f(1, 500, 100 + i * 20), f(2, 900, 100 + i * 20)], false, RULES, i as u32 * 10, 10.0));
-        }
-        let total: i32 = a.iter().map(|a| if let Wheel(n) = a { *n } else { panic!("{a:?}") }).sum();
+        let scroll = |m: &mut Mouse, r: Rules| -> i32 {
+            let path: Vec<_> = (0..20).map(|i| ([f(1, 500, 100 + i * 20), f(2, 900, 100 + i * 20)], false)).collect();
+            run(m, r, &path).iter().map(|a| if let Wheel(n) = a { *n } else { panic!("{a:?}") }).sum()
+        };
+        let total = scroll(&mut m, RULES);
         assert!((330..=390).contains(&total), "{total}");
+        // Скорость курсора прокрутку не меняет, у неё своя.
+        assert_eq!(scroll(&mut Mouse::default(), Rules { speed: 3.0, ..RULES }), total);
+        let fast = scroll(&mut Mouse::default(), Rules { scroll: 2.0, ..RULES });
+        assert!((fast - 2 * total).abs() <= WHEEL_STEP, "{fast}");
         for i in 0..5u16 {
             assert_eq!(m.step([f(1, 500 + i * 50, 500), None], false, RULES, 300, 10.0), []);
         }

@@ -8,6 +8,7 @@ use crate::touch::Rules;
 use crate::xpad::{btn, XState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,8 +127,10 @@ pub struct Config {
     pub low_battery_pulse: bool,
     /// Тачпад управляет мышью.
     pub touch_mouse: bool,
-    /// Скорость курсора, 25–200 %.
+    /// Скорость курсора, 10–300 %.
     pub touch_speed: u16,
+    /// Скорость прокрутки двумя пальцами, 10–300 %.
+    pub touch_scroll: u16,
     /// Короткое касание тачпада щёлкает.
     pub touch_tap: bool,
     pub close_to_tray: bool,
@@ -156,6 +159,7 @@ impl Default for Config {
             low_battery_pulse: true,
             touch_mouse: true,
             touch_speed: 100,
+            touch_scroll: 100,
             touch_tap: true,
             close_to_tray: true,
             dark: None,
@@ -168,6 +172,9 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Границы скорости курсора и прокрутки в процентах.
+    pub const TOUCH_SPEED: RangeInclusive<u16> = 10..=300;
+
     /// Включает выбранный язык или язык Windows.
     pub fn apply_lang(&self) {
         lang::set(self.lang.unwrap_or_else(Lang::system));
@@ -198,7 +205,13 @@ impl Config {
         c.deadzone = c.deadzone.min(30);
         c.brightness = c.brightness.min(100);
         c.light_speed = c.light_speed.min(100);
-        c.touch_speed = c.touch_speed.clamp(25, 200);
+        // До версии 0.11.0 скорость курсора и прокрутки была общей.
+        if !text.contains("\"touch_scroll\"") {
+            c.touch_scroll = c.touch_speed;
+        }
+        for v in [&mut c.touch_speed, &mut c.touch_scroll] {
+            *v = (*v).clamp(*Self::TOUCH_SPEED.start(), *Self::TOUCH_SPEED.end());
+        }
         c
     }
 
@@ -249,6 +262,7 @@ impl Config {
     pub fn touch_rules(&self) -> Option<Rules> {
         self.touch_mouse.then(|| Rules {
             speed: self.touch_speed as f32 / 100.0,
+            scroll: self.touch_scroll as f32 / 100.0,
             tap: self.touch_tap,
             press: self.target(Btn::Touch) == Target::None,
         })
@@ -356,7 +370,12 @@ mod tests {
         assert_eq!(Config::load(&p), c);
         // Файл прежней версии без новых полей и со значением вне границ.
         std::fs::write(&p, r#"{"deadzone": 12, "touch_speed": 9000}"#).unwrap();
-        assert_eq!(Config::load(&p), Config { deadzone: 12, touch_speed: 200, ..Default::default() });
+        assert_eq!(
+            Config::load(&p),
+            Config { deadzone: 12, touch_speed: 300, touch_scroll: 300, ..Default::default() }
+        );
+        std::fs::write(&p, r#"{"touch_speed": 60, "touch_scroll": 1}"#).unwrap();
+        assert_eq!(Config::load(&p), Config { touch_speed: 60, touch_scroll: 10, ..Default::default() });
         // Метка BOM и режим из будущей версии: теряется только он.
         std::fs::write(&p, "\u{feff}{\"deadzone\": 12, \"effect\": \"Disco\", \"vibration\": 70}").unwrap();
         assert_eq!(Config::load(&p), Config { deadzone: 12, vibration: 70, ..Default::default() });

@@ -276,7 +276,7 @@ mod tests {
             (x >> 24) as u8
         };
         let mut mouse = crate::touch::Mouse::default();
-        let rules = crate::touch::Rules { speed: 2.0, tap: true, press: true };
+        let rules = crate::touch::Rules { speed: 2.0, scroll: 2.0, tap: true, press: true };
         let mut held = 0i32;
         for i in 0..200_000u32 {
             let mut r: Vec<u8> = (0..next() % 80).map(|_| next()).collect();

@@ -997,10 +997,16 @@ impl App {
                 tr("Коснуться, чтобы щёлкнуть"),
                 &mut me.cfg.touch_tap,
             );
+            let half = (r.width() - 24.0) / 2.0;
+            let cell =
+                |col: f32| Rect::from_min_size(pos2(r.left() + (half + 24.0) * col, r.top() + 158.0), vec2(half, 70.0));
+            let (min, max) = (*Config::TOUCH_SPEED.start() as u32, *Config::TOUCH_SPEED.end() as u32);
             let mut v = me.cfg.touch_speed as u32;
-            let area = Rect::from_min_size(pos2(r.left(), r.top() + 158.0), vec2(r.width(), 70.0));
-            me.slider(ui, area, tr("Скорость курсора и прокрутки"), &mut v, 25, 200);
+            me.slider(ui, cell(0.0), tr("Скорость курсора"), &mut v, min, max);
             me.cfg.touch_speed = v as u16;
+            let mut v = me.cfg.touch_scroll as u32;
+            me.slider(ui, cell(1.0), tr("Скорость прокрутки"), &mut v, min, max);
+            me.cfg.touch_scroll = v as u16;
 
             let busy = me.cfg.target(Btn::Touch);
             let press = match busy {
@@ -1175,8 +1181,8 @@ impl App {
         let half = area(520.0, 584.0);
         let (a, b) = (half.with_max_x(772.0), half.with_min_x(780.0));
         let mut on = self.cfg.touch_mouse;
-        let about = if on { tr("Как мышь") } else { tr("Выключен") };
-        if w::tile(ui, m, &pal, a, Icon::Mouse, tr("Тачпад"), about, &mut on) {
+        let about = if on { trf("Курсор {}%", &[&self.cfg.touch_speed]) } else { tr("Выключен").into() };
+        if w::tile(ui, m, &pal, a, Icon::Mouse, tr("Тачпад"), &about, &mut on) {
             self.panel = Some(Panel::Touch);
         }
         if w::pill(ui, m, b, tr("Сбросить всё"), c(pal.sec_box), c(pal.on_sec_box), 32.0, 32.0).clicked() {

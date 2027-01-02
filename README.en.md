@@ -98,7 +98,7 @@ Settings (`config.json`) and the log (`bridge.log`) are stored next to the app.
 
 <img src="docs/images/en/panel-touch.png" alt="Touchpad as a mouse">
 
-**Touchpad as a mouse**<br>Move the cursor, click, drag, and scroll with two fingers.
+**Touchpad as a mouse**<br>Move the cursor, click, drag, and scroll with two fingers. Cursor and scroll speed are adjustable.
 
 </td>
 <td width="50%" valign="top">
