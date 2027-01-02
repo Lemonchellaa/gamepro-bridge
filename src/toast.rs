@@ -1,4 +1,4 @@
-//! Свои уведомления о подключении и отключении геймпада: в тех же цветах и фигурах, что и окно.
+//! Свои уведомления о подключении, отключении и разрядке геймпада: в тех же цветах и фигурах, что и окно.
 //! Картинку готовит egui, а показывает прозрачное окно Windows. Оно не берёт фокус, пропускает мышь
 //! и существует, только пока уведомление на экране.
 
@@ -11,7 +11,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use stickmorph::config::Config;
 use stickmorph::ds4::Link;
-use stickmorph::engine::Notice;
+use stickmorph::engine::{Event, Notice};
 use stickmorph::lang::tr;
 use stickmorph::log::log;
 use stickmorph::run::lock;
@@ -39,12 +39,21 @@ pub fn spawn(shared: Shared) {
         // Без этого на экране с масштабом Windows растянула бы картинку.
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         while let Ok(n) = notices.recv() {
-            let cfg = lock(&shared.engine).config();
-            if cfg.notify && !show(n, &notices, &shared) {
+            if wanted(&n, &shared) && !show(n, &notices, &shared) {
                 log("уведомление не показалось");
             }
         }
     });
+}
+
+/// Просил ли человек сообщать о таком.
+fn wanted(n: &Notice, shared: &Shared) -> bool {
+    let cfg = lock(&shared.engine).current();
+    if n.event == Event::Low {
+        cfg.warn_battery
+    } else {
+        cfg.notify
+    }
 }
 
 /// Показывает уведомление; новое событие меняет его на месте. `false` — Windows не дала окно.
@@ -54,7 +63,7 @@ fn show(first: Notice, notices: &Receiver<Notice>, shared: &Shared) -> bool {
         return false;
     };
     let draw = |card: &mut Card, n: &Notice| {
-        let cfg = lock(&shared.engine).config();
+        let cfg = lock(&shared.engine).current();
         card.load(&picture(n, &cfg, cfg.dark.unwrap_or_else(window::dark_apps), scale))
     };
     if !draw(&mut card, &first) {
@@ -64,7 +73,7 @@ fn show(first: Notice, notices: &Receiver<Notice>, shared: &Shared) -> bool {
     let (mut at, mut seen) = (Spring::at(0.0), Spring::at(0.0));
     let (mut since, mut last) = (Instant::now(), Instant::now());
     loop {
-        if let Some(n) = notices.try_iter().last() {
+        if let Some(n) = notices.try_iter().filter(|n| wanted(n, shared)).last() {
             if !draw(&mut card, &n) {
                 return false;
             }
@@ -234,11 +243,17 @@ fn card(p: &Painter, pal: &Palette, n: &Notice, cfg: &Config) {
     let (ink, dim) = (c(pal.ink), c(pal.dim));
     let low = n.battery.is_some_and(|b| b <= 30) && !n.charging;
     let title = p.layout_no_wrap(cfg.shown_model(n.model).name().into(), wide(19.0), ink);
-    let mut about = tr(if n.on { "Подключён" } else { "Отключён" }).to_string();
-    if n.on {
+    let on = n.event == Event::On;
+    let mut about = match n.event {
+        Event::On => tr("Подключён"),
+        Event::Off => tr("Отключён"),
+        Event::Low => tr("Скоро разрядится, поставьте на зарядку"),
+    }
+    .to_string();
+    if on {
         about += if n.link == Link::Usb { " · USB" } else { " · Bluetooth" };
     }
-    if n.charging && n.on {
+    if n.charging && on {
         about += &format!(" · {}", tr("заряжается"));
     }
     let about = p.layout_no_wrap(about, plain(14.5), dim);
@@ -252,15 +267,16 @@ fn card(p: &Painter, pal: &Palette, n: &Notice, cfg: &Config) {
     p.add(shadow.as_shape(rect, 28.0));
     p.rect_filled(rect, 28.0, c(pal.menu));
 
-    let (fill, on, icon) = match (n.on, n.link) {
-        (true, Link::Usb) => (pal.pri, pal.on_pri, Icon::Usb),
-        (true, Link::Bluetooth) => (pal.pri, pal.on_pri, Icon::Bluetooth),
+    let (fill, sign, icon) = match (n.event, n.link) {
+        (Event::On, Link::Usb) => (pal.pri, pal.on_pri, Icon::Usb),
+        (Event::On, Link::Bluetooth) => (pal.pri, pal.on_pri, Icon::Bluetooth),
+        (Event::Low, _) => (pal.err, pal.on_err, Icon::Battery),
         _ => (pal.err_box, pal.on_err_box, Icon::Close),
     };
     let (at, mid) = (pos2(rect.left() + 42.0, rect.center().y), rect.center().y);
-    let lobes = if n.on { cookie(N, 9, 25.0, 0.045) } else { cookie(N, 4, 24.0, 0.09) };
+    let lobes = if n.event != Event::Off { cookie(N, 9, 25.0, 0.045) } else { cookie(N, 4, 24.0, 0.09) };
     w::blob(p, at, lobes.into_iter(), 0.0, c(fill));
-    w::icon(p, at, 24.0, 2.2, c(on), icon, 0.0);
+    w::icon(p, at, 24.0, 2.2, c(sign), icon, 0.0);
 
     let x = rect.left() + 84.0;
     p.galley(pos2(x, mid - 12.0 - title.size().y / 2.0), title, ink);
@@ -355,9 +371,13 @@ mod tests {
 
     #[test]
     fn card_fits_the_canvas_in_every_state() {
-        for (on, link, charging) in [(true, Link::Bluetooth, true), (true, Link::Usb, true), (false, Link::Usb, false)]
-        {
-            let n = Notice { on, link, charging, model: Model::DualSenseEdge, battery: Some(100) };
+        for (event, link, charging) in [
+            (Event::On, Link::Bluetooth, true),
+            (Event::On, Link::Usb, true),
+            (Event::Off, Link::Usb, false),
+            (Event::Low, Link::Bluetooth, false),
+        ] {
+            let n = Notice { event, link, charging, model: Model::DualSenseEdge, battery: Some(100) };
             for scale in [0.87, 1.74] {
                 let img = picture(&n, &Config::default(), true, scale);
                 let [width, height] = img.size;

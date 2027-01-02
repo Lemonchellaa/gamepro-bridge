@@ -19,23 +19,36 @@ const COLORS: [(&str, [u8; 3]); 12] = [
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
+    Games,
     Light,
     Rumble,
+    Sticks,
     Touch,
+    Gyro,
+    Check,
     Pad,
     Drivers,
     App,
 }
 
 impl Section {
-    const ALL: [(Section, Icon, &'static str); 6] = [
+    const ALL: [(Section, Icon, &'static str); 10] = [
+        (Section::Games, Icon::Play, "Игры"),
         (Section::Light, Icon::Sun, "Подсветка"),
-        (Section::Rumble, Icon::Pulse, "Вибрация и стики"),
+        (Section::Rumble, Icon::Pulse, "Вибрация"),
+        (Section::Sticks, Icon::Stick, "Стики и курки"),
         (Section::Touch, Icon::Mouse, "Тачпад"),
+        (Section::Gyro, Icon::Gyro, "Гироскоп"),
+        (Section::Check, Icon::Check, "Проверка"),
         (Section::Pad, Icon::Pad, "Геймпад"),
         (Section::Drivers, Icon::Tray, "Драйверы"),
         (Section::App, Icon::Gear, "Программа"),
     ];
+
+    /// Свои ли у каждой игры настройки этого раздела.
+    fn per_game(self) -> bool {
+        matches!(self, Section::Light | Section::Rumble | Section::Sticks | Section::Touch | Section::Gyro)
+    }
 }
 
 /// Список разделов на странице настроек и карточка с содержимым.
@@ -46,9 +59,11 @@ impl App {
     pub(super) fn open(&mut self, section: Section) {
         (self.page, self.last) = (Some(section), section);
         self.choosing = false;
+        self.check = Default::default();
+        self.profiles.leave();
     }
 
-    /// Разделы настроек на главном экране, под названием каждого — что выбрано сейчас.
+    /// Разделы настроек на главном экране, рядом с каждым — что выбрано сейчас.
     pub(super) fn sections(&mut self, ui: &mut Ui, st: &Status) {
         let pal = self.pal;
         let card = Rect::from_min_max(pos2(608.0, 144.0), pos2(944.0, 584.0));
@@ -56,22 +71,22 @@ impl App {
         let title = card.min + vec2(20.0, 26.0);
         ui.painter().text(title, Align2::LEFT_CENTER, tr("Настройки"), bold(16.0), c(pal.ink));
         for (i, (section, icon, name)) in Section::ALL.into_iter().enumerate() {
-            let top = card.top() + 48.0 + 64.0 * i as f32;
-            let rect = Rect::from_min_max(pos2(card.left() + 10.0, top), pos2(card.right() - 10.0, top + 60.0));
+            let top = card.top() + 44.0 + 39.0 * i as f32;
+            let rect = Rect::from_min_max(pos2(card.left() + 10.0, top), pos2(card.right() - 10.0, top + 36.0));
             let (about, name) = (self.about(section, st), tr(name));
             let label = w::info(&format!("{name}, {about}"));
-            let r = w::hit(ui, rect, ("section", i), label, 20.0);
+            let r = w::hit(ui, rect, ("section", i), label, 14.0);
             let ink = c(pal.on_sec_box);
             let p = ui.painter();
-            p.rect_filled(rect, 20.0, w::state(&mut self.motion, &r, c(pal.sec_box), ink));
-            w::icon(p, pos2(rect.left() + 28.0, rect.center().y), 24.0, 2.0, ink, icon, 0.0);
-            let x = rect.left() + 54.0;
-            p.text(pos2(x, rect.center().y - 10.0), Align2::LEFT_CENTER, name, bold(14.5), ink);
+            p.rect_filled(rect, 14.0, w::state(&mut self.motion, &r, c(pal.sec_box), ink));
+            w::icon(p, pos2(rect.left() + 22.0, rect.center().y), 20.0, 1.8, ink, icon, 0.0);
+            let y = rect.center().y;
+            let t = p.text(pos2(rect.left() + 42.0, y), Align2::LEFT_CENTER, name, bold(14.5), ink);
             let mut job = text::LayoutJob::simple_singleline(about, plain(13.8), ink);
-            job.wrap = text::TextWrapping::truncate_at_width(rect.right() - 34.0 - x);
+            job.wrap = text::TextWrapping::truncate_at_width(rect.right() - 30.0 - t.right() - 12.0);
             let g = p.layout_job(job);
-            p.galley(pos2(x, rect.center().y + 10.0 - g.size().y / 2.0), g, ink);
-            w::icon(p, pos2(rect.right() - 20.0, rect.center().y), 18.0, 2.0, ink, Icon::Next, 0.0);
+            p.galley(pos2(rect.right() - 30.0 - g.size().x, y - g.size().y / 2.0), g, ink);
+            w::icon(p, pos2(rect.right() - 16.0, y), 16.0, 1.8, ink, Icon::Next, 0.0);
             if r.clicked() {
                 self.open(section);
             }
@@ -82,28 +97,31 @@ impl App {
     fn about(&self, section: Section, st: &Status) -> String {
         let cfg = &self.cfg;
         match section {
+            Section::Games if cfg.games.is_empty() => tr("Нет профилей").into(),
+            Section::Games => trf("Профилей: {}", &[&cfg.games.len()]),
             Section::Light => {
                 let effect = Effect::ALL.iter().find(|e| e.0 == cfg.effect).map_or("", |e| tr(e.1));
                 format!("{}, {}", self.color_name(), effect.to_lowercase())
             }
-            Section::Rumble => trf("{}%, мёртвая зона {}%", &[&cfg.vibration, &cfg.deadzone]),
-            Section::Touch if cfg.touch_mouse => {
-                trf("Курсор {}%, прокрутка {}%", &[&cfg.touch_speed, &cfg.touch_scroll])
-            }
-            Section::Touch => tr("Выключен").into(),
+            Section::Rumble => format!("{}%", cfg.vibration),
+            Section::Sticks => trf("Мёртвая зона {}%", &[&cfg.deadzone]),
+            Section::Touch if cfg.touch_mouse => trf("Курсор {}%", &[&cfg.touch_speed]),
+            Section::Gyro if cfg.gyro_mouse => trf("Курсор {}%", &[&cfg.gyro_speed]),
+            Section::Touch | Section::Gyro => tr("Выключен").into(),
+            Section::Check => tr("Кнопки и дрейф").into(),
             Section::Pad if st.pad.is_some() => self.model.map_or(tr("Геймпад"), Model::name).into(),
             Section::Pad => tr("Не подключён").into(),
             Section::Drivers => {
                 let items = self.shared.setup.items();
                 let ready: Vec<_> =
-                    Part::ALL.into_iter().zip(&items).filter(|(_, i)| i.installed).map(|(p, _)| p.name()).collect();
+                    Part::ALL.into_iter().zip(&items).filter(|(_, i)| i.installed).map(|(p, _)| p.short()).collect();
                 if ready.is_empty() {
                     tr("Не установлены").into()
                 } else {
                     ready.join(", ")
                 }
             }
-            Section::App => tr("Язык, тема, автозапуск").into(),
+            Section::App => tr("Язык, тема").into(),
         }
     }
 
@@ -114,7 +132,7 @@ impl App {
     /// Страница настроек: слева разделы, справа выбранный.
     pub(super) fn settings(&mut self, ui: &mut Ui, st: &Status, page: Section) {
         let pal = self.pal;
-        if !self.show_notes && ui.input(|i| i.key_pressed(Key::Escape)) {
+        if !self.show_notes && !self.profiles.busy() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.page = None;
         }
         let back = Rect::from_min_size(NAV.min, vec2(NAV.width(), 48.0));
@@ -136,8 +154,8 @@ impl App {
             self.page = None;
         }
         for (i, (section, icon, name)) in Section::ALL.into_iter().enumerate() {
-            let top = back.bottom() + 12.0 + 52.0 * i as f32;
-            let rect = Rect::from_min_size(pos2(NAV.left(), top), vec2(NAV.width(), 48.0));
+            let top = back.bottom() + 10.0 + 48.0 * i as f32;
+            let rect = Rect::from_min_size(pos2(NAV.left(), top), vec2(NAV.width(), 45.0));
             let (on, name) = (section == page, tr(name));
             let about = WidgetInfo::selected(WidgetType::RadioButton, true, on, name);
             let r = w::hit(ui, rect, ("nav", i), about, 24.0);
@@ -152,37 +170,59 @@ impl App {
                 self.open(section);
             }
         }
-        if let Some(text) = self.note.clone() {
-            let ink = c(pal.on_sec_box);
-            let g = ui.painter().layout(text.clone(), bold(13.8), ink, NAV.width() - 28.0);
-            let rect = Rect::from_min_max(pos2(NAV.left(), NAV.bottom() - g.size().y - 24.0), NAV.max);
-            ui.painter().rect_filled(rect, 18.0, c(pal.sec_box));
-            ui.painter().galley(rect.min + vec2(14.0, 12.0), g, ink);
-            if w::hit(ui, rect, "note", w::info(&text), 18.0).on_hover_text(tr("Скрыть")).clicked() {
-                self.note = None;
-            }
-        }
 
         ui.painter().rect_filled(PAGE, 28.0, self.card());
         let r = PAGE.shrink2(vec2(28.0, 0.0));
         let name = Section::ALL.iter().find(|x| x.0 == page).map_or("", |x| tr(x.2));
-        ui.painter().text(r.min + vec2(0.0, 38.0), Align2::LEFT_CENTER, name, wide(24.0), c(pal.ink));
+        let t = ui.painter().text(r.min + vec2(0.0, 38.0), Align2::LEFT_CENTER, name, wide(24.0), c(pal.ink));
+        if let (true, Some(g)) = (page.per_game(), self.game()) {
+            // Чьи настройки меняются, должно быть видно в каждом разделе.
+            let ink = c(pal.on_ter_box);
+            let mut job = text::LayoutJob::simple_singleline(g.name.clone(), bold(14.0), ink);
+            job.wrap = text::TextWrapping::truncate_at_width(r.right() - t.right() - 180.0);
+            let g = ui.painter().layout_job(job);
+            let chip = Rect::from_min_size(pos2(t.right() + 14.0, r.top() + 24.0), vec2(g.size().x + 28.0, 30.0));
+            let hit = w::hit(ui, chip, "whose", w::info(tr("Игры")), 15.0).on_hover_text(tr("Выбрать профиль"));
+            ui.painter().rect_filled(chip, 15.0, w::state(&mut self.motion, &hit, c(pal.ter_box), ink));
+            ui.painter().galley(pos2(chip.left() + 14.0, chip.center().y - g.size().y / 2.0), g, ink);
+            if hit.clicked() {
+                self.open(Section::Games);
+            }
+        }
         if page != Section::Drivers {
             self.hiding_for = None;
         }
         // У каждого раздела свои номера: «Вибрация» есть и среди режимов подсветки.
         ui.push_id(("page", page as u8), |ui| match page {
+            Section::Games => self.games(ui, r),
             Section::Light => self.light(ui, r),
             Section::Rumble => self.rumble(ui, r, st),
+            Section::Sticks => self.sticks(ui, r, st),
             Section::Touch => self.touch(ui, r),
+            Section::Gyro => self.gyro(ui, r, st),
+            Section::Check => self.check(ui, r, st),
             Section::Pad => self.pad(ui, r, st),
             Section::Drivers => self.drivers(ui, r, st),
             Section::App => self.program(ui, r),
         });
+        if let Some(text) = self.note.clone() {
+            let ink = c(pal.on_ter_box);
+            let g = ui.painter().layout(text.clone(), bold(13.8), ink, PAGE.width() - 92.0);
+            let rect = Rect::from_min_max(
+                pos2(PAGE.left() + 14.0, PAGE.bottom() - g.size().y - 38.0),
+                PAGE.max - vec2(14.0, 14.0),
+            );
+            ui.painter().rect_filled(rect, 18.0, c(pal.ter_box));
+            ui.painter().galley(rect.min + vec2(16.0, 12.0), g, ink);
+            w::icon(ui.painter(), pos2(rect.right() - 24.0, rect.center().y), 18.0, 1.7, ink, Icon::Close, 0.0);
+            if w::hit(ui, rect, "note", w::info(&text), 18.0).on_hover_text(tr("Скрыть")).clicked() {
+                self.note = None;
+            }
+        }
     }
 
     /// Подпись и выбор одного из нескольких. Возвращает номер нажатого.
-    fn choice(&mut self, ui: &mut Ui, rect: Rect, id: &str, names: &[&str], now: usize) -> Option<usize> {
+    pub(super) fn choice(&mut self, ui: &mut Ui, rect: Rect, id: &str, names: &[&str], now: usize) -> Option<usize> {
         let pal = self.pal;
         let gap = 3.0;
         let long = |s: &str| ui.painter().layout_no_wrap(s.into(), bold(14.5), Color32::WHITE).size().x;
@@ -210,7 +250,7 @@ impl App {
         picked
     }
 
-    fn label(&self, ui: &Ui, at: Pos2, text: &str) {
+    pub(super) fn label(&self, ui: &Ui, at: Pos2, text: &str) {
         ui.painter().text(at, Align2::LEFT_CENTER, text, bold(15.0), c(self.pal.ink));
     }
 
@@ -313,12 +353,6 @@ impl App {
                 self.testing = Some((motor, Instant::now() + Duration::from_millis(900)));
             }
         }
-
-        let mut v = self.cfg.deadzone as u32;
-        self.slider(ui, row(250.0, 70.0), tr("Мёртвая зона"), &mut v, 0, 30);
-        self.cfg.deadzone = v as u8;
-        let text = tr("Если стик сам уводит в сторону, увеличьте мёртвую зону.");
-        ui.painter().text(row(338.0, 20.0).left_center(), Align2::LEFT_CENTER, text, plain(14.0), c(pal.dim));
     }
 
     fn touch(&mut self, ui: &mut Ui, r: Rect) {
@@ -463,7 +497,9 @@ impl App {
         let tray = &mut self.cfg.close_to_tray;
         w::tile(ui, m, &pal, half(r, 1, 250.0, 64.0), Icon::Tray, tr("В трей"), tr("При закрытии"), tray);
         let about = tr("Когда геймпад подключился или отключился");
-        w::tile(ui, m, &pal, row(326.0, 64.0), Icon::Bell, tr("Уведомления"), about, &mut self.cfg.notify);
+        w::tile(ui, m, &pal, half(r, 0, 326.0, 64.0), Icon::Bell, tr("Уведомления"), about, &mut self.cfg.notify);
+        let (about, warn) = (tr("Предупредить при 15% и при 5%"), &mut self.cfg.warn_battery);
+        w::tile(ui, m, &pal, half(r, 1, 326.0, 64.0), Icon::Battery, tr("Разрядка"), about, warn);
 
         let reset = tr("Сбросить всё");
         let width = ui.painter().layout_no_wrap(reset.into(), bold(14.5), Color32::WHITE).size().x + 44.0;
@@ -471,34 +507,59 @@ impl App {
         if w::pill(ui, m, place, reset, c(pal.sec_box), c(pal.on_sec_box), 22.0, 22.0).clicked() {
             let (dark, lang, model) = (self.cfg.dark, self.cfg.lang, self.cfg.model);
             let hide_pad = self.cfg.hide_pad;
-            self.cfg = Config { dark, lang, model, hide_pad, ..Config::default() };
+            let games = std::mem::take(&mut self.cfg.games);
+            self.cfg = Config { dark, lang, model, hide_pad, games, ..Config::default() };
             self.turns += 1;
         }
-        let text = tr("Вернёт все разделы и кнопки к начальным. Язык, тема и автозапуск останутся.");
-        let g = ui.painter().layout(text.into(), plain(13.8), c(pal.dim), r.width() - width - 20.0);
+        let text = match self.game() {
+            Some(g) => {
+                trf("Вернёт к начальным настройки и кнопки профиля «{}». Общие и другие игры останутся.", &[&g.name])
+            }
+            None => {
+                tr("Вернёт все разделы и кнопки к начальным. Язык, тема, автозапуск и профили игр останутся.").into()
+            }
+        };
+        let g = ui.painter().layout(text, plain(13.8), c(pal.dim), r.width() - width - 20.0);
         let at = pos2(place.right() + 20.0, place.center().y - g.size().y / 2.0);
         ui.painter().galley(at, g, c(pal.dim));
     }
 
     /// Название и значение над ползунком.
-    fn slider(&mut self, ui: &Ui, area: Rect, name: &str, value: &mut u32, min: u32, max: u32) {
+    pub(super) fn slider(&mut self, ui: &Ui, area: Rect, name: &str, value: &mut u32, min: u32, max: u32) {
         self.wavy(ui, area, name, value, min, max, 0.0);
     }
 
     /// То же, `wave` — сила вибрации 0–1.
     #[allow(clippy::too_many_arguments)]
     fn wavy(&mut self, ui: &Ui, area: Rect, name: &str, value: &mut u32, min: u32, max: u32, wave: f32) {
+        let shown = format!("{value}%");
+        self.named(ui, area, name, &shown, value, min, max, wave);
+    }
+
+    /// То же, значение написано словами.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn named(
+        &mut self,
+        ui: &Ui,
+        area: Rect,
+        name: &str,
+        shown: &str,
+        value: &mut u32,
+        min: u32,
+        max: u32,
+        wave: f32,
+    ) {
         let pal = self.pal;
         let p = ui.painter();
         p.text(area.left_top() + vec2(0.0, 10.0), Align2::LEFT_CENTER, name, bold(15.0), c(pal.ink));
-        p.text(area.right_top() + vec2(0.0, 10.0), Align2::RIGHT_CENTER, format!("{value}%"), wide(18.0), c(pal.ink));
+        p.text(area.right_top() + vec2(0.0, 10.0), Align2::RIGHT_CENTER, shown, wide(18.0), c(pal.ink));
         let mut v = value.saturating_sub(min);
         w::slider(ui, &mut self.motion, &pal, area.with_min_y(area.top() + 26.0), name, &mut v, max - min, wave);
         *value = v + min;
     }
 
     /// Справка на карточке: заголовок и строки «действие — что будет».
-    fn help(&self, ui: &Ui, rect: Rect, title: &str, rows: &[(&str, &str)]) {
+    pub(super) fn help(&self, ui: &Ui, rect: Rect, title: &str, rows: &[(&str, &str)]) {
         let pal = self.pal;
         let p = ui.painter();
         p.rect_filled(rect, 20.0, c(pal.sec_box));
@@ -610,7 +671,7 @@ impl App {
 }
 
 /// Половина ширины раздела: `col` 0 или 1, `y` от верха карточки.
-fn half(r: Rect, col: u8, y: f32, h: f32) -> Rect {
+pub(super) fn half(r: Rect, col: u8, y: f32, h: f32) -> Rect {
     let width = (r.width() - 24.0) / 2.0;
     Rect::from_min_size(r.min + vec2((width + 24.0) * col as f32, y), vec2(width, h))
 }

@@ -9,7 +9,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stickmorph::ds4::{Btn, Link};
-use stickmorph::engine::{Engine, Status};
+use stickmorph::engine::{Engine, Event, Status};
 use stickmorph::model::{Model, DONGLE};
 use stickmorph::usbip::*;
 use stickmorph::{config::Config, run::lock};
@@ -350,7 +350,7 @@ fn main() -> anyhow::Result<()> {
     let cfg = Config { touch_mouse: false, ..Default::default() };
     let (color, mut engine) = (cfg.led(Default::default()), Engine::start(cfg));
     let notices = engine.take_notices().unwrap();
-    let heard = |on: bool| notices.recv_timeout(Duration::from_secs(12)).is_ok_and(|n| n.on == on);
+    let heard = |on: bool| notices.recv_timeout(Duration::from_secs(12)).is_ok_and(|n| (n.event == Event::On) == on);
     let st =
         wait("геймпад в программе", || Some(engine.status()).filter(|s| s.state.battery.is_some()));
     if st.is_err() && engine.status().pad.is_some() {
@@ -366,7 +366,10 @@ fn main() -> anyhow::Result<()> {
     };
     check("модель определена", info.model == kind.model);
     let told = notices.recv_timeout(Duration::from_secs(1)).ok();
-    check("уведомление о подключении", told.is_some_and(|n| n.on && n.model == kind.model && n.battery == Some(75)));
+    check(
+        "уведомление о подключении",
+        told.is_some_and(|n| n.event == Event::On && n.model == kind.model && n.battery == Some(75)),
+    );
     check("связь USB", st.link == Some(Link::Usb));
     check("заряд 75 %", (st.state.battery, st.state.charging) == (Some(75), false));
     check("палец на месте", st.state.touch[0].map(|f| (f.x, f.y)) == Some((960, 500)));
@@ -442,7 +445,7 @@ fn main() -> anyhow::Result<()> {
         unplug(&second);
         let back = || engine.status().pad.filter(|p| p.details.contains("054c:0ba0"));
         check("без него снова адаптер", wait("адаптер", back).is_ok());
-        let told: Vec<bool> = notices.try_iter().map(|n| n.on).collect();
+        let told: Vec<bool> = notices.try_iter().map(|n| n.event == Event::On).collect();
         check("уведомления: выключен, подключён другой, отключён", told == [false, true, false]);
     }
 

@@ -143,7 +143,9 @@ pub fn open_windows() -> Vec<Open> {
     for (window, title) in all {
         let id = owner(window);
         let Some(exe) = path_of(id).filter(|_| id != std::process::id()) else { continue };
-        let known = SYSTEM.iter().any(|s| same(s, file_of(&exe))) || out.iter().any(|o| same(&o.exe, &exe));
+        // Другая копия этой же программы тоже не игра.
+        let me = same(file_of(&exe), "stickmorph.exe");
+        let known = me || SYSTEM.iter().any(|s| same(s, file_of(&exe))) || out.iter().any(|o| same(&o.exe, &exe));
         if !known {
             out.push(Open { name: name_of(&exe, Some(&title)), exe });
         }

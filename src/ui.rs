@@ -1,14 +1,17 @@
 //! Окно программы: Material 3 Expressive, цвета берутся из подсветки геймпада.
 
+mod check;
+mod games;
 mod settings;
+mod sticks;
 
 use crate::widgets::{self as w, bold, c, mix, plain, wide, Icon, Motion, N};
 use crate::{tray, window, Shared};
 use eframe::egui::*;
-use settings::Section;
-use std::sync::{Arc, Weak};
+use settings::{half, Section};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
-use stickmorph::config::{default_target, Config, Target};
+use stickmorph::config::{default_target, Config, Target, Tune};
 use stickmorph::ds4::{Btn, Link};
 use stickmorph::engine::{Motor, Status};
 use stickmorph::hidhide;
@@ -107,7 +110,10 @@ pub struct App {
     hiding_wanted: bool,
     /// Открыт выбор кнопки Xbox.
     choosing: bool,
+    /// Настройки, которые сейчас правят: общие или одной игры. Целиком их собирает `whole`.
     cfg: Config,
+    profiles: games::Profiles,
+    check: check::Check,
     unsaved: bool,
     autostart: bool,
     selected: Btn,
@@ -160,6 +166,8 @@ impl App {
             hiding_wanted: false,
             choosing: false,
             cfg,
+            profiles: Default::default(),
+            check: Default::default(),
             unsaved: false,
             autostart: window::autostart(),
             selected: Btn::Cross,
@@ -182,6 +190,8 @@ impl App {
         };
         #[cfg(feature = "demo")]
         app.demo();
+        let status = lock(&app.shared.engine).status();
+        app.follow_game(&status);
         app
     }
 
@@ -192,6 +202,10 @@ impl App {
         self.choosing = get("open").as_deref() == Some("menu");
         self.show_notes = get("open").as_deref() == Some("notes");
         self.page = match get("open").as_deref() {
+            Some("games") => Some(Section::Games),
+            Some("sticks") => Some(Section::Sticks),
+            Some("gyro") => Some(Section::Gyro),
+            Some("check") => Some(Section::Check),
             Some("light") => Some(Section::Light),
             Some("rumble") => Some(Section::Rumble),
             Some("touch") => Some(Section::Touch),
@@ -204,7 +218,7 @@ impl App {
     }
 
     fn save(&mut self) {
-        self.note = self.cfg.save(&Config::path()).err().map(|e| trf("Настройки не сохранились: {}", &[&e]));
+        self.note = self.whole().save(&Config::path()).err().map(|e| trf("Настройки не сохранились: {}", &[&e]));
         self.unsaved = false;
     }
 
@@ -282,6 +296,7 @@ impl eframe::App for App {
         self.motion.moving = false;
         self.last_frame = Instant::now();
         let status = lock(&self.shared.engine).status();
+        self.follow_game(&status);
         let before = self.cfg.clone();
         self.repaint_theme(ctx);
         if let Some(p) = &status.pad {
@@ -316,7 +331,7 @@ impl eframe::App for App {
         }
 
         if self.cfg != before {
-            lock(&self.shared.engine).set_config(&self.cfg);
+            lock(&self.shared.engine).set_config(&self.whole());
             self.unsaved = true;
         }
         #[cfg(feature = "demo")]
@@ -330,7 +345,7 @@ impl eframe::App for App {
                 })
             });
             if let Some(img) = shot {
-                if crate::demo::save(&img, &self.cfg) {
+                if crate::demo::save(&img, &self.whole()) {
                     std::process::exit(0);
                 }
             }
@@ -356,7 +371,7 @@ impl eframe::App for App {
         // Окно закрыли, пока HidHide ещё работал: выбор не теряем, движок доведёт его до конца.
         if self.hiding_wanted && !matches!(self.shared.setup.hiding(), Hiding::Failed(_)) {
             self.cfg.hide_pad = true;
-            lock(&self.shared.engine).set_config(&self.cfg);
+            lock(&self.shared.engine).set_config(&self.whole());
             self.unsaved = true;
         }
         if self.unsaved {
@@ -545,6 +560,28 @@ impl App {
             {
                 self.cfg.set_target(self.selected, default_target(self.selected));
             }
+        }
+        self.profile_chip(ui);
+    }
+
+    /// Чьи настройки открыты; ведёт к списку игр.
+    fn profile_chip(&mut self, ui: &Ui) {
+        let pal = self.pal;
+        let ink = if self.game().is_some() { c(pal.on_ter_box) } else { c(pal.on_sec_box) };
+        let fill = if self.game().is_some() { c(pal.ter_box) } else { c(pal.sec_box) };
+        let name = self.profile_name();
+        let mut job = text::LayoutJob::simple_singleline(name.clone(), bold(14.0), ink);
+        job.wrap = text::TextWrapping::truncate_at_width(300.0);
+        let g = ui.painter().layout_job(job);
+        let rect = Rect::from_center_size(pos2(308.0, 541.0), vec2(g.size().x + 74.0, 36.0));
+        let about = w::info(&format!("{name}, {}", tr("Выбрать профиль")));
+        let r = w::hit(ui, rect, "profile", about, 18.0).on_hover_text(tr("Выбрать профиль"));
+        ui.painter().rect_filled(rect, 18.0, w::state(&mut self.motion, &r, fill, ink));
+        w::icon(ui.painter(), pos2(rect.left() + 22.0, rect.center().y), 18.0, 1.8, ink, Icon::Play, 0.0);
+        ui.painter().galley(pos2(rect.left() + 38.0, rect.center().y - g.size().y / 2.0), g, ink);
+        w::icon(ui.painter(), pos2(rect.right() - 20.0, rect.center().y), 16.0, 1.8, ink, Icon::Next, 0.0);
+        if r.clicked() {
+            self.open(Section::Games);
         }
     }
 

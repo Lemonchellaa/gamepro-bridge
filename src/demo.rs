@@ -5,9 +5,9 @@ use crate::Shared;
 use eframe::egui::{Color32, ColorImage};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use stickmorph::config::{Config, Target};
+use stickmorph::config::{Config, Game, Target};
 use stickmorph::ds4::{Btn, Finger, Link};
-use stickmorph::engine::{Engine, Notice, Status};
+use stickmorph::engine::{Engine, Event, Notice, Status};
 use stickmorph::lang::{tr, Lang};
 use stickmorph::light::Effect;
 use stickmorph::model::{Model, PadInfo};
@@ -63,6 +63,17 @@ pub fn shared() -> Shared {
         _ => Model::DualSense,
     };
     st.pad = st.link.map(|_| Arc::new(PadInfo { model, details: String::new() }));
+    // Игры через запятую, `playing=1` — запущена вторая.
+    for (i, name) in get("games").iter().flat_map(|v| v.split(',')).enumerate() {
+        let mut set = cfg.tune();
+        set.color = [[0xE5, 0x53, 0x4B], [0x22, 0xB8, 0xB0], [0xE0, 0x9A, 0x2B]][i % 3];
+        cfg.games.push(Game { name: name.into(), exe: format!(r"D:\Games\{}.exe", name.replace(' ', "")), set });
+    }
+    st.game = num("playing").and_then(|i| cfg.games.get(i as usize)).map(|g| g.exe.clone());
+    if let Some((x, y)) = get("stick").as_deref().and_then(|v| v.split_once(',')) {
+        (st.state.lx, st.state.ly) = (x.parse().unwrap(), y.parse().unwrap());
+    }
+    st.state.gyro = Some([0; 3]);
     st.state.battery = num("battery").map(|b| b as u8);
     st.state.charging = num("charging") == Some(1);
     for b in get("press").iter().flat_map(|v| v.split(',')) {
@@ -115,13 +126,13 @@ fn gallery(cfg: &Config) -> ColorImage {
     let (scale, [w, h]) = (crate::ui::zoom(), [1670, 480]);
     let mut out = ColorImage::new([w, h], Color32::from_rgba_premultiplied(9, 9, 14, 150));
     let all = [
-        (true, Model::DualSense, Link::Bluetooth, 80, false, [0x4D, 0x8D, 0xFF], true),
-        (true, Model::DualShock4, Link::Usb, 60, true, [0x4F, 0xB3, 0x5A], false),
-        (false, Model::DualSense, Link::Bluetooth, 55, false, [0x4D, 0x8D, 0xFF], true),
-        (false, Model::DualShock4, Link::Bluetooth, 20, false, [0x4F, 0xB3, 0x5A], false),
+        (Event::On, Model::DualSense, Link::Bluetooth, 80, false, [0x4D, 0x8D, 0xFF], true),
+        (Event::On, Model::DualShock4, Link::Usb, 60, true, [0x4F, 0xB3, 0x5A], false),
+        (Event::Off, Model::DualSense, Link::Bluetooth, 55, false, [0x4D, 0x8D, 0xFF], true),
+        (Event::Off, Model::DualShock4, Link::Bluetooth, 20, false, [0x4F, 0xB3, 0x5A], false),
     ];
-    for (i, (on, model, link, battery, charging, color, dark)) in all.into_iter().enumerate() {
-        let n = Notice { on, model, link, battery: Some(battery), charging };
+    for (i, (event, model, link, battery, charging, color, dark)) in all.into_iter().enumerate() {
+        let n = Notice { event, model, link, battery: Some(battery), charging };
         let img = crate::toast::picture(&n, &Config { color, ..cfg.clone() }, dark, scale);
         // Карточка прижата к правому краю холста: ставим её в середину своей четверти.
         let [iw, ih] = img.size;
@@ -140,7 +151,7 @@ fn gallery(cfg: &Config) -> ColorImage {
     out
 }
 
-/// `toast=on` или `toast=off` сохраняет снимок уведомления вместо окна, `toast=all` — картинку для README.
+/// `toast=on`, `toast=off` или `toast=low` сохраняет снимок уведомления вместо окна, `toast=all` — картинку для README.
 pub fn toast() -> bool {
     let Some(on) = get("toast") else {
         return false;
@@ -153,7 +164,11 @@ pub fn toast() -> bool {
         return true;
     }
     let n = Notice {
-        on: on == "on",
+        event: match on.as_str() {
+            "on" => Event::On,
+            "low" => Event::Low,
+            _ => Event::Off,
+        },
         model: st.pad.map_or(Model::Gps13b, |p| p.model),
         link: st.link.unwrap_or(Link::Bluetooth),
         battery: st.state.battery,

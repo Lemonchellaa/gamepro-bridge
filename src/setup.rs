@@ -42,6 +42,11 @@ impl Part {
         }
     }
 
+    /// Название без версии.
+    pub fn short(self) -> &'static str {
+        self.name().split(' ').next().unwrap_or_default()
+    }
+
     fn package(self) -> Package {
         match self {
             // Только драйвер и usbip.exe, без окна, отладочных файлов и набора разработчика.
