@@ -162,10 +162,16 @@ pub fn name_of(exe: &str, title: Option<&str>) -> String {
     name.chars().take(LONGEST_NAME).collect()
 }
 
-/// Спрашивает файл игры обычным окном Windows. Ждёт ответа, поэтому звать из своего потока.
-pub fn ask_file(window: isize, filter: &str) -> Option<String> {
-    let filter: Vec<u16> = format!("{filter}\0*.exe\0\0").encode_utf16().collect();
+/// Спрашивает файл обычным окном Windows: какой открыть или, если дано имя `save`, куда сохранить.
+/// Ждёт ответа, поэтому звать из своего потока.
+pub fn ask_file(window: isize, filter: &str, pattern: &str, save: Option<&str>) -> Option<String> {
+    let filter: Vec<u16> = format!("{filter}\0{pattern}\0\0").encode_utf16().collect();
+    let kind: Vec<u16> = pattern.trim_start_matches("*.").encode_utf16().chain([0]).collect();
     let mut file = [0u16; 1024];
+    // Последний ноль остаётся на месте.
+    for (to, from) in file[..1023].iter_mut().zip(save.unwrap_or_default().encode_utf16()) {
+        *to = from;
+    }
     unsafe {
         let mut ask: OPENFILENAMEW = std::mem::zeroed();
         ask.lStructSize = size_of::<OPENFILENAMEW>() as u32;
@@ -174,8 +180,16 @@ pub fn ask_file(window: isize, filter: &str) -> Option<String> {
         ask.lpstrFile = file.as_mut_ptr();
         ask.nMaxFile = file.len() as u32;
         // Без OFN_NOCHANGEDIR окно сменило бы текущую папку всей программы.
-        ask.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-        (GetOpenFileNameW(&mut ask) != 0).then(|| text(&file))
+        ask.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        ask.lpstrDefExt = kind.as_ptr();
+        let ok = if save.is_some() {
+            ask.Flags |= OFN_OVERWRITEPROMPT;
+            GetSaveFileNameW(&mut ask)
+        } else {
+            ask.Flags |= OFN_FILEMUSTEXIST;
+            GetOpenFileNameW(&mut ask)
+        };
+        (ok != 0).then(|| text(&file))
     }
 }
 

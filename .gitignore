@@ -1,5 +1,7 @@
 /target/
 /dist/
 config.json
+config.old.json
+history.json
 *.log
 /site/dist

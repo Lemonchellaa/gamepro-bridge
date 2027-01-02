@@ -19,6 +19,7 @@ use winreg::RegKey;
 
 pub const TRAY_ARG: &str = "--tray";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const ONCE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 const APPROVED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const RUN_NAME: &str = "Stickmorph";
 /// Так запись называлась до версии 0.9.0.
@@ -199,6 +200,25 @@ pub fn move_autostart() {
     match write_autostart(&user).and_then(|()| run.delete_value(OLD_RUN_NAME)) {
         Ok(()) => log("автозапуск перенесён на новое название"),
         Err(e) => log(&format!("автозапуск не перенесён: {e}")),
+    }
+}
+
+/// Перезагружает компьютер и просит Windows один раз открыть программу после входа.
+#[cfg_attr(feature = "demo", allow(dead_code))]
+pub fn reboot() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let exe = format!("\"{}\"", stickmorph::run::my_exe()?.display());
+    let (once, _) = user().create_subkey(ONCE_KEY)?;
+    once.set_value(RUN_NAME, &exe)?;
+    log("перезагрузка по кнопке в помощнике");
+    // С нулевой задержкой Windows не закрывает силой программы с несохранённым.
+    let mut run = std::process::Command::new("shutdown.exe");
+    match run.args(["/r", "/t", "0"]).creation_flags(CREATE_NO_WINDOW).status() {
+        Ok(s) if s.success() => Ok(()),
+        r => {
+            let _ = once.delete_value(RUN_NAME);
+            Err(r.err().unwrap_or_else(|| std::io::Error::other("shutdown.exe")))
+        }
     }
 }
 

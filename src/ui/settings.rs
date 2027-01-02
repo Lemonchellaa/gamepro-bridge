@@ -108,7 +108,7 @@ impl App {
             Section::Touch if cfg.touch_mouse => trf("Курсор {}%", &[&cfg.touch_speed]),
             Section::Gyro if cfg.gyro_mouse => trf("Курсор {}%", &[&cfg.gyro_speed]),
             Section::Touch | Section::Gyro => tr("Выключен").into(),
-            Section::Check => tr("Кнопки и дрейф").into(),
+            Section::Check => tr("Кнопки, стики, связь").into(),
             Section::Pad if st.pad.is_some() => self.model.map_or(tr("Геймпад"), Model::name).into(),
             Section::Pad => tr("Не подключён").into(),
             Section::Drivers => {
@@ -389,6 +389,19 @@ impl App {
     /// Что за геймпад подключён и насколько он проверен.
     fn pad(&mut self, ui: &mut Ui, r: Rect, st: &Status) {
         let pal = self.pal;
+        let row = |y: f32, h: f32| Rect::from_min_size(r.min + vec2(0.0, y), vec2(r.width(), h));
+        let top = if st.pad.is_some() { 392.0 } else { 124.0 };
+        self.label(ui, row(top, 20.0).left_center(), tr("Выключать, если не трогают"));
+        const TIMES: [u8; 5] = [0, 5, 10, 20, 30];
+        let names = TIMES.map(|m| if m == 0 { tr("Никогда").to_string() } else { trf("{} мин", &[&m]) });
+        let now = TIMES.iter().position(|t| *t == self.cfg.auto_off).unwrap_or(TIMES.len());
+        if let Some(i) = self.choice(ui, row(top + 28.0, 40.0), "auto off", &names.each_ref().map(|n| n.as_str()), now)
+        {
+            self.cfg.auto_off = TIMES[i];
+        }
+        let text = tr("Бережёт заряд по Bluetooth. Геймпад в руках не выключится, даже если кнопки не нажимать. Включает его снова кнопка PS.");
+        let g = ui.painter().layout(text.into(), plain(13.8), c(pal.dim), r.width());
+        ui.painter().galley(row(top + 78.0, 0.0).min, g, c(pal.dim));
         let (Some(info), Some(shown)) = (&st.pad, self.model) else {
             let text = tr("Подключите геймпад, и здесь появятся сведения о нём.");
             ui.painter().text(r.min + vec2(0.0, 84.0), Align2::LEFT_CENTER, text, plain(14.5), c(pal.dim));
@@ -486,14 +499,8 @@ impl App {
             self.cfg.dark = themes[i];
         }
 
+        self.autostart_tile(ui, half(r, 0, 250.0, 64.0));
         let m = &mut self.motion;
-        let auto = half(r, 0, 250.0, 64.0);
-        if w::tile(ui, m, &pal, auto, Icon::Power, tr("Автозапуск"), tr("С Windows"), &mut self.autostart) {
-            if let Err(e) = window::set_autostart(self.autostart) {
-                self.note = Some(trf("Автозапуск не изменился: {}", &[&e]));
-                self.autostart = window::autostart();
-            }
-        }
         let tray = &mut self.cfg.close_to_tray;
         w::tile(ui, m, &pal, half(r, 1, 250.0, 64.0), Icon::Tray, tr("В трей"), tr("При закрытии"), tray);
         let about = tr("Когда геймпад подключился или отключился");
@@ -522,6 +529,34 @@ impl App {
         let g = ui.painter().layout(text, plain(13.8), c(pal.dim), r.width() - width - 20.0);
         let at = pos2(place.right() + 20.0, place.center().y - g.size().y / 2.0);
         ui.painter().galley(at, g, c(pal.dim));
+
+        let mut x = r.left();
+        for (i, name) in [tr("Сохранить в файл…"), tr("Загрузить из файла…")].into_iter().enumerate()
+        {
+            let width = ui.painter().layout_no_wrap(name.into(), bold(14.5), Color32::WHITE).size().x + 44.0;
+            let place = Rect::from_min_size(pos2(x, r.top() + 470.0), vec2(width, 44.0));
+            x = place.right() + 8.0;
+            if w::pill(ui, &mut self.motion, place, name, c(pal.sec_box), c(pal.on_sec_box), 22.0, 22.0).clicked() {
+                if i == 0 {
+                    self.save_all(ui);
+                } else {
+                    self.ask_load(ui);
+                }
+            }
+        }
+        let text = tr("Все настройки и профили игр.");
+        let g = ui.painter().layout(text.into(), plain(13.8), c(pal.dim), r.right() - x - 12.0);
+        ui.painter().galley(pos2(x + 12.0, r.top() + 492.0 - g.size().y / 2.0), g, c(pal.dim));
+    }
+
+    pub(super) fn autostart_tile(&mut self, ui: &Ui, rect: Rect) {
+        let (name, about, on) = (tr("Автозапуск"), tr("С Windows"), &mut self.autostart);
+        if w::tile(ui, &mut self.motion, &self.pal, rect, Icon::Power, name, about, on) {
+            if let Err(e) = window::set_autostart(self.autostart) {
+                self.note = Some(trf("Автозапуск не изменился: {}", &[&e]));
+                self.autostart = window::autostart();
+            }
+        }
     }
 
     /// Название и значение над ползунком.
@@ -606,7 +641,7 @@ impl App {
         }
     }
 
-    fn driver(&mut self, ui: &mut Ui, card: Rect, part: Part, item: &Item, busy: bool) {
+    pub(super) fn driver(&mut self, ui: &mut Ui, card: Rect, part: Part, item: &Item, busy: bool) {
         let pal = self.pal;
         let failed = matches!(item.step, Step::Failed(_));
         let (fill, ink) = if failed { (pal.err_box, pal.on_err_box) } else { (pal.sec_box, pal.on_sec_box) };

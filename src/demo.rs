@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use stickmorph::config::{Config, Game, Target};
 use stickmorph::ds4::{Btn, Finger, Link};
 use stickmorph::engine::{Engine, Event, Notice, Status};
+use stickmorph::history::{Entry, Kind};
 use stickmorph::lang::{tr, Lang};
 use stickmorph::light::Effect;
 use stickmorph::model::{Model, PadInfo};
@@ -118,7 +119,37 @@ pub fn shared() -> Shared {
         _ => Hiding::Known { on: true, fresh: false },
     };
     let setup = Setup::demo([item("usbip"), item("hidhide")], hiding);
-    Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st))), updater: Updater::demo(phase), setup }
+    // Связь: `history=bad` с обрывами, `history=new` без записей.
+    let history = match get("history").as_deref() {
+        Some("new") => Vec::new(),
+        kind => history(kind == Some("bad")),
+    };
+    Shared { engine: Arc::new(Mutex::new(Engine::demo(cfg, st, history))), updater: Updater::demo(phase), setup }
+}
+
+/// Пара обычных дней; `bad` — с обрывами.
+fn history(bad: bool) -> Vec<Entry> {
+    let now = stickmorph::history::now();
+    let all = [
+        (2900, Kind::On, 90, 0),
+        (2830, Kind::Lost, 78, 1400),
+        (2700, Kind::Slept, 70, 0),
+        (1500, Kind::On, 70, 0),
+        (1450, Kind::Lost, 64, 3200),
+        (1390, Kind::Lost, 12, 800),
+        (1300, Kind::Lost, 9, 0),
+        (120, Kind::On, 100, 0),
+        (35, Kind::Slept, 92, 0),
+        (4, Kind::On, 92, 0),
+    ];
+    let entry = |(min, kind, charge, ms): (u64, Kind, u8, u64)| Entry {
+        at: now - min * 60_000,
+        kind,
+        usb: false,
+        charge: Some(charge),
+        ms,
+    };
+    all.into_iter().filter(|e| bad || e.3 == 0).map(entry).collect()
 }
 
 /// Четыре уведомления на одном фоне, картинка для README.
@@ -167,6 +198,7 @@ pub fn toast() -> bool {
         event: match on.as_str() {
             "on" => Event::On,
             "low" => Event::Low,
+            "slept" => Event::Slept,
             _ => Event::Off,
         },
         model: st.pad.map_or(Model::Gps13b, |p| p.model),

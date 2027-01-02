@@ -1,9 +1,12 @@
 //! Окно программы: Material 3 Expressive, цвета берутся из подсветки геймпада.
 
 mod check;
+mod files;
 mod games;
+mod link;
 mod settings;
 mod sticks;
+mod wizard;
 
 use crate::widgets::{self as w, bold, c, mix, plain, wide, Icon, Motion, N};
 use crate::{tray, window, Shared};
@@ -114,6 +117,10 @@ pub struct App {
     cfg: Config,
     profiles: games::Profiles,
     check: check::Check,
+    /// Выбранный файл настроек.
+    files: files::Files,
+    /// Страница помощника первого запуска.
+    wizard: Option<wizard::Page>,
     unsaved: bool,
     autostart: bool,
     selected: Btn,
@@ -154,7 +161,9 @@ impl App {
         #[cfg(not(feature = "demo"))]
         shared.setup.refresh();
         // Без USBip игры геймпад не увидят, поэтому сразу предлагаем установить.
-        let page = (!shared.setup.items()[0].installed).then_some(Section::Drivers);
+        let ready = shared.setup.items()[0].installed;
+        let page = (!ready && !cfg.first_run).then_some(Section::Drivers);
+        let wizard = cfg.first_run.then(|| wizard::Page::first(ready, Config::path().exists()));
         watch(ctx.clone(), shared.clone(), Arc::downgrade(&alive));
         #[allow(unused_mut)]
         let mut app = Self {
@@ -168,6 +177,8 @@ impl App {
             cfg,
             profiles: Default::default(),
             check: Default::default(),
+            files: Default::default(),
+            wizard,
             unsaved: false,
             autostart: window::autostart(),
             selected: Btn::Cross,
@@ -205,13 +216,22 @@ impl App {
             Some("games") => Some(Section::Games),
             Some("sticks") => Some(Section::Sticks),
             Some("gyro") => Some(Section::Gyro),
-            Some("check") => Some(Section::Check),
+            Some("check" | "link") => Some(Section::Check),
             Some("light") => Some(Section::Light),
             Some("rumble") => Some(Section::Rumble),
             Some("touch") => Some(Section::Touch),
             Some("pad") => Some(Section::Pad),
             Some("drivers") => Some(Section::Drivers),
             Some("app") => Some(Section::App),
+            _ => None,
+        };
+        self.check.link = get("open").as_deref() == Some("link");
+        self.wizard = match get("open").as_deref() {
+            Some("hello") => Some(wizard::Page::Hello),
+            Some("setup") => Some(wizard::Page::Drivers),
+            Some("restart") => Some(wizard::Page::Restart),
+            Some("connect") => Some(wizard::Page::Pad),
+            Some("ready") => Some(wizard::Page::Ready),
             _ => None,
         };
         self.autostart = get("auto").as_deref() != Some("0");
@@ -305,7 +325,9 @@ impl eframe::App for App {
 
         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
             self.title_bar(ui);
-            if let Some(page) = self.page {
+            if let Some(page) = self.wizard {
+                self.wizard(ui, &status, page);
+            } else if let Some(page) = self.page {
                 self.settings(ui, &status, page);
             } else {
                 self.stage(ui, &status);
@@ -313,7 +335,8 @@ impl eframe::App for App {
                 self.sections(ui, &status);
             }
         });
-        if self.page.is_none() {
+        self.finish_file();
+        if self.page.is_none() && self.wizard.is_none() {
             self.hiding_for = None;
             self.target_menu(ctx);
         }
@@ -430,6 +453,8 @@ impl App {
                 match icon {
                     Icon::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
                     Icon::Close => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                    // Из помощника шестерёнка никуда не ведёт: там есть «Пропустить».
+                    _ if self.wizard.is_some() => {}
                     _ if self.page.is_some() => self.page = None,
                     _ => self.open(self.last),
                 }

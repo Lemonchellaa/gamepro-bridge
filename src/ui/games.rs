@@ -27,6 +27,11 @@ impl Profiles {
         self.adding.is_some() || self.renaming.is_some()
     }
 
+    /// Запущенная игра откроется заново, как только окно её увидит.
+    pub fn forget_playing(&mut self) {
+        self.playing = None;
+    }
+
     /// Закрывает всё, что было начато в разделе.
     pub fn leave(&mut self) {
         (self.adding, self.deleting, self.renaming) = (None, None, None);
@@ -84,7 +89,11 @@ impl App {
     fn add_game(&mut self, name: String, exe: String) {
         self.profiles.leave();
         // Повторно выбранная игра просто открывается.
-        if let Some(i) = self.cfg.games.iter().position(|g| g.exe.to_lowercase() == exe.to_lowercase()) {
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        // У загруженного из файла профиля пути ещё нет, только имя программы.
+        let known = self.cfg.games.iter().position(|g| same(&g.exe, &exe) || same(&g.exe, file_of(&exe)));
+        if let Some(i) = known {
+            self.cfg.games[i].exe = exe;
             return self.edit(Some(i));
         }
         // Новый профиль начинается с общих настроек.
@@ -139,6 +148,22 @@ impl App {
             self.profiles.leave();
             self.profiles.adding = open;
         }
+        if !adding {
+            let mut x = a.right() + 8.0;
+            // Сохранить можно открытый профиль, загрузить — любой.
+            let all = [(tr("Загрузить…"), true), (tr("Сохранить профиль…"), self.game().is_some())];
+            for (i, (name, _)) in all.into_iter().enumerate().filter(|(_, b)| b.1) {
+                let b = Rect::from_min_size(pos2(x, row.top()), vec2(wide(name), row.height()));
+                x = b.right() + 8.0;
+                if w::pill(ui, &mut self.motion, b, name, c(pal.sec_box), c(pal.on_sec_box), 21.0, 21.0).clicked() {
+                    if i == 0 {
+                        self.ask_load(ui);
+                    } else {
+                        self.save_game(ui);
+                    }
+                }
+            }
+        }
         if adding {
             let name = tr("Указать файл…");
             let b = Rect::from_min_size(pos2(a.right() + 8.0, row.top()), vec2(wide(name), row.height()));
@@ -146,7 +171,7 @@ impl App {
                 let (picked, ctx) = (self.profiles.picked.clone(), ui.ctx().clone());
                 let (owner, filter) = (window::handle(), tr("Программы"));
                 std::thread::spawn(move || {
-                    *lock(&picked) = games::ask_file(owner, filter);
+                    *lock(&picked) = games::ask_file(owner, filter, "*.exe", None);
                     ctx.request_repaint();
                 });
             }

@@ -90,13 +90,14 @@ fn off(pad: &hid::Pad) -> anyhow::Result<()> {
     let (start, mut longest) = (Instant::now(), Duration::ZERO);
     loop {
         let n = pad.read(&mut buf, Duration::from_millis(100))?;
+        anyhow::ensure!(n > 0 || start.elapsed() < Duration::from_secs(60), "геймпад молчит");
         let Some(s) = pad.proto.parse(&buf[..n]) else { continue };
         let rest = idle.step(&s, Instant::now());
         longest = longest.max(rest);
-        if rest > Duration::from_secs(8) {
+        if rest > Duration::from_secs(15) {
             break;
         }
-        if start.elapsed() > Duration::from_secs(25) {
+        if start.elapsed() > Duration::from_secs(50) {
             println!("геймпад трогают, не выключаю; дольше всего лежал {longest:?}");
             return Ok(());
         }
