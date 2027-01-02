@@ -247,6 +247,7 @@ fn card(p: &Painter, pal: &Palette, n: &Notice, cfg: &Config) {
     let mut about = match n.event {
         Event::On => tr("Подключён"),
         Event::Off => tr("Отключён"),
+        Event::Slept => tr("Выключен, чтобы беречь заряд"),
         Event::Low => tr("Скоро разрядится, поставьте на зарядку"),
     }
     .to_string();
@@ -270,6 +271,7 @@ fn card(p: &Painter, pal: &Palette, n: &Notice, cfg: &Config) {
     let (fill, sign, icon) = match (n.event, n.link) {
         (Event::On, Link::Usb) => (pal.pri, pal.on_pri, Icon::Usb),
         (Event::On, Link::Bluetooth) => (pal.pri, pal.on_pri, Icon::Bluetooth),
+        (Event::Slept, _) => (pal.sec_box, pal.on_sec_box, Icon::Power),
         (Event::Low, _) => (pal.err, pal.on_err, Icon::Battery),
         _ => (pal.err_box, pal.on_err_box, Icon::Close),
     };
@@ -376,6 +378,7 @@ mod tests {
             (Event::On, Link::Usb, true),
             (Event::Off, Link::Usb, false),
             (Event::Low, Link::Bluetooth, false),
+            (Event::Slept, Link::Bluetooth, false),
         ] {
             let n = Notice { event, link, charging, model: Model::DualSenseEdge, battery: Some(100) };
             for scale in [0.87, 1.74] {

@@ -4,6 +4,8 @@ use crate::battery::{self, Alarm, Battery};
 use crate::config::Config;
 use crate::ds4::{Btn, Link, Output, PadState};
 use crate::gyro::Gyro;
+use crate::history::{self, Entry, History};
+use crate::idle::Idle;
 use crate::lang::trf;
 use crate::light::{clock, Now};
 use crate::log::log;
@@ -88,6 +90,8 @@ impl Status {
 pub enum Event {
     On,
     Off,
+    /// Выключен программой: лежал без дела.
+    Slept,
     /// Скоро разрядится.
     Low,
 }
@@ -116,6 +120,7 @@ struct Shared {
     virt: Mutex<Option<VirtualPad>>,
     battery: Mutex<Battery>,
     notices: Mutex<Option<mpsc::Sender<Notice>>>,
+    history: Mutex<History>,
     /// Отчётов давно нет: поток записи проверяет связь.
     silent: AtomicBool,
     /// Отчёты идут. Пока их нет, виртуальный геймпад не создаём.
@@ -140,6 +145,9 @@ impl Engine {
             cfg: Mutex::new(cfg.clone()),
             all: Mutex::new(cfg),
             notices: Mutex::new(Some(tx)),
+            history: Mutex::new(
+                crate::run::my_exe().map(|exe| History::open(&exe.with_file_name("history.json"))).unwrap_or_default(),
+            ),
             ..Default::default()
         };
         let shared = Arc::new(shared);
@@ -150,8 +158,9 @@ impl Engine {
 
     /// Неподвижное состояние для снимков окна, без геймпада.
     #[cfg(feature = "demo")]
-    pub fn demo(cfg: Config, status: Status) -> Self {
+    pub fn demo(cfg: Config, status: Status, history: Vec<Entry>) -> Self {
         let shared = Shared {
+            history: Mutex::new(History::of(history)),
             cfg: Mutex::new(cfg.during(status.game.as_deref())),
             all: Mutex::new(cfg),
             game: Mutex::new(status.game.clone()),
@@ -169,6 +178,12 @@ impl Engine {
     pub fn status(&self) -> Status {
         let game = lock(&self.shared.game).clone();
         Status { game, ..lock(&self.shared.status).clone() }
+    }
+
+    /// Подключения и обрывы, от старых к новым, и итог за неделю.
+    pub fn history(&self) -> (Vec<Entry>, history::Week) {
+        let h = lock(&self.shared.history);
+        (h.list().to_vec(), h.week(history::now()))
     }
 
     /// Все настройки вместе с профилями игр.
@@ -374,6 +389,16 @@ impl Shared {
     }
 
     fn tell(&self, event: Event, pad: &hid::Pad, charge: Option<(u8, bool)>) {
+        let (now, usb, percent) = (history::now(), pad.link == Link::Usb, charge.map(|c| c.0));
+        // Связь пропала с последним отчётом, а заметили это чуть позже.
+        let quiet = lock(&self.heard).map_or(0, |t| t.elapsed().as_millis() as u64);
+        match event {
+            Event::On => lock(&self.history).on(now, usb, percent),
+            Event::Off | Event::Slept => {
+                lock(&self.history).off(now.saturating_sub(quiet), usb, percent, event == Event::Slept)
+            }
+            Event::Low => {}
+        }
         if let Some(tx) = lock(&self.notices).as_ref() {
             let (battery, charging) = (charge.map(|c| c.0), charge.is_some_and(|c| c.1));
             let _ = tx.send(Notice { event, model: pad.info.model, link: pad.link, battery, charging });
@@ -425,6 +450,9 @@ impl Shared {
         self.silent.store(false, Ordering::Relaxed);
         let (mut mouse, mut gyro, mut alarm) = (Mouse::default(), Gyro::default(), Alarm::default());
         let start = Instant::now();
+        let mut idle = Idle::new(start);
+        // Просили ли выключить: до следующего касания второй раз не просим.
+        let (mut asked_off, mut off) = (false, Event::Off);
         while !self.stopping() {
             match pad.read(&mut buf, Duration::from_millis(100)) {
                 Ok(n) => {
@@ -437,7 +465,7 @@ impl Shared {
                             || (pad.link == Link::Bluetooth || quiet > KEEP_VIRTUAL) && !reports_held());
                     if gone && told {
                         told = false;
-                        self.tell(Event::Off, &pad, charge);
+                        self.tell(off, &pad, charge);
                     }
                     if gone && quiet > KEEP_VIRTUAL && self.live.swap(false, Ordering::Relaxed) {
                         self.drop_virtual();
@@ -474,6 +502,21 @@ impl Shared {
                         }
                         if fresh.elapsed() > STALE {
                             log(&format!("пауза связи {} мс", fresh.elapsed().as_millis()));
+                        }
+                        let rest = idle.step(&s, Instant::now());
+                        let limit = Duration::from_secs(60 * lock(&self.cfg).auto_off as u64);
+                        if rest.is_zero() {
+                            (asked_off, off) = (false, Event::Off);
+                        } else if !limit.is_zero() && rest >= limit && !asked_off {
+                            asked_off = true;
+                            let done = pad.link == Link::Bluetooth && pad.turn_off();
+                            if done {
+                                off = Event::Slept;
+                            }
+                            if pad.link == Link::Bluetooth {
+                                let what = if done { "выключаю" } else { "выключить не вышло" };
+                                log(&format!("геймпад лежит без дела {} мин, {what}", limit.as_secs() / 60));
+                            }
                         }
                         let dt = fresh.elapsed().as_secs_f32() * 1000.0;
                         fresh = Instant::now();
@@ -525,7 +568,7 @@ impl Shared {
             }
         }
         if told && !self.stopping() {
-            self.tell(Event::Off, &pad, charge);
+            self.tell(off, &pad, charge);
         }
         touch::send(&mouse.stop());
         self.apply(PadState::default(), pad.link);

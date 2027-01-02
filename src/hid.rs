@@ -219,6 +219,12 @@ impl Pad {
         first.or_else(|| self.feature(0x12, 16).filter(|b| b[1..7] != [0; 6]).map(|b| b[6]))
     }
 
+    /// Отключает геймпад от Bluetooth, и он гаснет. По кабелю выключать нечего.
+    pub fn turn_off(&self) -> bool {
+        self.link == Link::Bluetooth
+            && crate::bluetooth::address(&self.strings()[2]).is_some_and(crate::bluetooth::disconnect)
+    }
+
     /// Запрос калибровки переводит геймпад по Bluetooth в полный режим отчётов.
     pub fn enable_full_reports(&self) -> bool {
         (!self.proto.dualsense && self.feature(0x02, 37).is_some()) || self.feature(0x05, 41).is_some()

@@ -255,12 +255,16 @@ pub struct Config {
     pub hide_pad: bool,
     /// Уведомлять о подключении и отключении геймпада.
     pub notify: bool,
+    /// Через сколько минут без дела выключать геймпад; 0 — никогда.
+    pub auto_off: u8,
     /// Предупреждать, что геймпад скоро разрядится.
     pub warn_battery: bool,
     /// Язык окна; `None` — как в Windows.
     pub lang: Option<Lang>,
     /// Игры со своими настройками. Для остальных действуют общие поля.
     pub games: Vec<Game>,
+    /// Программу только поставили, и помощник первого запуска ещё не пройден.
+    pub first_run: bool,
 }
 
 impl Default for Config {
@@ -291,9 +295,11 @@ impl Default for Config {
             model: None,
             hide_pad: false,
             notify: true,
+            auto_off: 10,
             warn_battery: true,
             lang: None,
             games: Vec::new(),
+            first_run: false,
         }
     }
 }
@@ -330,15 +336,20 @@ impl Config {
     /// Повреждённый файл сохраняется рядом как config.bad.json, настройки берутся по умолчанию.
     pub fn load(path: &Path) -> Self {
         let Ok(data) = std::fs::read(path) else {
-            return Self::default();
+            return Self { first_run: true, ..Self::default() };
         };
         // Файл в другой кодировке тоже повреждённый, а не отсутствующий: его нужно сохранить.
         let text = String::from_utf8_lossy(&data);
         // Блокнот может добавить метку BOM.
-        let mut c = Self::parse(text.trim_start_matches('\u{feff}')).unwrap_or_else(|| {
+        Self::read(text.trim_start_matches('\u{feff}')).unwrap_or_else(|| {
             let _ = std::fs::rename(path, path.with_extension("bad.json"));
             Self::default()
-        });
+        })
+    }
+
+    /// Настройки из текста; `None` — это не они.
+    pub fn read(text: &str) -> Option<Self> {
+        let mut c = Self::parse(text)?;
         // До версии 0.11.0 скорость курсора и прокрутки была общей.
         if !text.contains("\"touch_scroll\"") {
             c.touch_scroll = c.touch_speed;
@@ -350,13 +361,14 @@ impl Config {
             one.fit();
             g.set = one.tune();
         }
-        c
+        Some(c)
     }
 
     /// Возвращает в границы значения, исправленные в файле вручную.
     fn fit(&mut self) {
         self.vibration = self.vibration.min(150);
         self.deadzone = self.deadzone.min(30);
+        self.auto_off = self.auto_off.min(120);
         self.brightness = self.brightness.min(100);
         self.light_speed = self.light_speed.min(100);
         for v in [&mut self.touch_speed, &mut self.touch_scroll, &mut self.gyro_speed] {
@@ -626,6 +638,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
         let mut c = Config { deadzone: 12, ..Default::default() };
+        let _ = std::fs::remove_file(&p);
+        assert!(Config::load(&p).first_run);
         c.set_target(Btn::Touch, Target::Back);
         c.save(&p).unwrap();
         assert_eq!(Config::load(&p), c);

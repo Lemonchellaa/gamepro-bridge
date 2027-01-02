@@ -49,6 +49,9 @@ fn main() -> anyhow::Result<()> {
     if arg == "rumble" {
         return rumble(&pad);
     }
+    if arg == "off" {
+        return off(&pad);
+    }
     if arg == "gyro" {
         return gyro(&pad);
     }
@@ -77,6 +80,33 @@ fn main() -> anyhow::Result<()> {
         }
     }
     println!("отчётов={n} id={:#x} ошибок CRC={bad} макс. пауза={gap:?}", buf[0]);
+    Ok(())
+}
+
+/// Выключает геймпад, если он лежит без дела, и следит, не вернулся ли он сам.
+fn off(pad: &hid::Pad) -> anyhow::Result<()> {
+    let mut buf = vec![0u8; pad.input_len.max(78)];
+    let mut idle = stickmorph::idle::Idle::new(Instant::now());
+    let (start, mut longest) = (Instant::now(), Duration::ZERO);
+    loop {
+        let n = pad.read(&mut buf, Duration::from_millis(100))?;
+        let Some(s) = pad.proto.parse(&buf[..n]) else { continue };
+        let rest = idle.step(&s, Instant::now());
+        longest = longest.max(rest);
+        if rest > Duration::from_secs(8) {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(25) {
+            println!("геймпад трогают, не выключаю; дольше всего лежал {longest:?}");
+            return Ok(());
+        }
+    }
+    println!("лежит, выключаю: {}", pad.turn_off());
+    let t = Instant::now();
+    while pad.read(&mut buf, Duration::from_millis(100)).is_ok() && t.elapsed() < Duration::from_secs(8) {}
+    println!("Windows закрыла геймпад через {:?}", t.elapsed());
+    std::thread::sleep(Duration::from_secs(12));
+    println!("вернулся сам: {}", hid::find()?.is_some());
     Ok(())
 }
 
