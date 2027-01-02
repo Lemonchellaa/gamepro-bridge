@@ -26,24 +26,30 @@ pub enum Section {
     Touch,
     Gyro,
     Check,
+    Link,
     Pad,
     Drivers,
     App,
 }
 
+/// Пункт меню: значок, название и страницы. Если их несколько, они переключаются вкладками.
+type Group = (Icon, &'static str, &'static [(Section, &'static str)]);
+
+const MENU: [Group; 7] = [
+    (Icon::Play, "Игры", &[(Section::Games, "Игры")]),
+    (Icon::Sun, "Подсветка", &[(Section::Light, "Подсветка")]),
+    (Icon::Pulse, "Вибрация", &[(Section::Rumble, "Вибрация")]),
+    (Icon::Stick, "Стики и курки", &[(Section::Sticks, "Стики и курки")]),
+    (Icon::Mouse, "Мышь", &[(Section::Touch, "Тачпад"), (Section::Gyro, "Гироскоп")]),
+    (Icon::Pad, "Геймпад", &[(Section::Pad, "О геймпаде"), (Section::Check, "Проверка"), (Section::Link, "Связь")]),
+    (Icon::Gear, "Программа", &[(Section::App, "Общее"), (Section::Drivers, "Драйверы")]),
+];
+
 impl Section {
-    const ALL: [(Section, Icon, &'static str); 10] = [
-        (Section::Games, Icon::Play, "Игры"),
-        (Section::Light, Icon::Sun, "Подсветка"),
-        (Section::Rumble, Icon::Pulse, "Вибрация"),
-        (Section::Sticks, Icon::Stick, "Стики и курки"),
-        (Section::Touch, Icon::Mouse, "Тачпад"),
-        (Section::Gyro, Icon::Gyro, "Гироскоп"),
-        (Section::Check, Icon::Check, "Проверка"),
-        (Section::Pad, Icon::Pad, "Геймпад"),
-        (Section::Drivers, Icon::Tray, "Драйверы"),
-        (Section::App, Icon::Gear, "Программа"),
-    ];
+    /// Пункт меню, в котором лежит страница.
+    fn group(self) -> usize {
+        MENU.iter().position(|g| g.2.iter().any(|t| t.0 == self)).unwrap_or(0)
+    }
 
     /// Свои ли у каждой игры настройки этого раздела.
     fn per_game(self) -> bool {
@@ -70,15 +76,16 @@ impl App {
         ui.painter().rect_filled(card, 28.0, self.card());
         let title = card.min + vec2(20.0, 26.0);
         ui.painter().text(title, Align2::LEFT_CENTER, tr("Настройки"), bold(16.0), c(pal.ink));
-        for (i, (section, icon, name)) in Section::ALL.into_iter().enumerate() {
-            let top = card.top() + 44.0 + 39.0 * i as f32;
-            let rect = Rect::from_min_max(pos2(card.left() + 10.0, top), pos2(card.right() - 10.0, top + 36.0));
+        for (i, (icon, name, pages)) in MENU.into_iter().enumerate() {
+            let top = card.top() + 44.0 + 54.5 * i as f32;
+            let rect = Rect::from_min_max(pos2(card.left() + 10.0, top), pos2(card.right() - 10.0, top + 51.0));
+            let section = pages[0].0;
             let (about, name) = (self.about(section, st), tr(name));
             let label = w::info(&format!("{name}, {about}"));
-            let r = w::hit(ui, rect, ("section", i), label, 14.0);
+            let r = w::hit(ui, rect, ("section", i), label, 18.0);
             let ink = c(pal.on_sec_box);
             let p = ui.painter();
-            p.rect_filled(rect, 14.0, w::state(&mut self.motion, &r, c(pal.sec_box), ink));
+            p.rect_filled(rect, 18.0, w::state(&mut self.motion, &r, c(pal.sec_box), ink));
             w::icon(p, pos2(rect.left() + 22.0, rect.center().y), 20.0, 1.8, ink, icon, 0.0);
             let y = rect.center().y;
             let t = p.text(pos2(rect.left() + 42.0, y), Align2::LEFT_CENTER, name, bold(14.5), ink);
@@ -105,23 +112,14 @@ impl App {
             }
             Section::Rumble => format!("{}%", cfg.vibration),
             Section::Sticks => trf("Мёртвая зона {}%", &[&cfg.deadzone]),
-            Section::Touch if cfg.touch_mouse => trf("Курсор {}%", &[&cfg.touch_speed]),
-            Section::Gyro if cfg.gyro_mouse => trf("Курсор {}%", &[&cfg.gyro_speed]),
+            Section::Touch | Section::Gyro if cfg.touch_mouse => trf("Курсор {}%", &[&cfg.touch_speed]),
+            Section::Touch | Section::Gyro if cfg.gyro_mouse => trf("Курсор {}%", &[&cfg.gyro_speed]),
             Section::Touch | Section::Gyro => tr("Выключен").into(),
-            Section::Check => tr("Кнопки, стики, связь").into(),
-            Section::Pad if st.pad.is_some() => self.model.map_or(tr("Геймпад"), Model::name).into(),
-            Section::Pad => tr("Не подключён").into(),
-            Section::Drivers => {
-                let items = self.shared.setup.items();
-                let ready: Vec<_> =
-                    Part::ALL.into_iter().zip(&items).filter(|(_, i)| i.installed).map(|(p, _)| p.short()).collect();
-                if ready.is_empty() {
-                    tr("Не установлены").into()
-                } else {
-                    ready.join(", ")
-                }
+            Section::Pad | Section::Check | Section::Link if st.pad.is_some() => {
+                self.model.map_or(tr("Геймпад"), Model::name).into()
             }
-            Section::App => tr("Язык, тема").into(),
+            Section::Pad | Section::Check | Section::Link => tr("Не подключён").into(),
+            Section::App | Section::Drivers => tr("Язык, тема, драйверы").into(),
         }
     }
 
@@ -153,10 +151,10 @@ impl App {
         if r.clicked() {
             self.page = None;
         }
-        for (i, (section, icon, name)) in Section::ALL.into_iter().enumerate() {
+        for (i, (icon, name, pages)) in MENU.into_iter().enumerate() {
             let top = back.bottom() + 10.0 + 48.0 * i as f32;
             let rect = Rect::from_min_size(pos2(NAV.left(), top), vec2(NAV.width(), 45.0));
-            let (on, name) = (section == page, tr(name));
+            let (on, name) = (i == page.group(), tr(name));
             let about = WidgetInfo::selected(WidgetType::RadioButton, true, on, name);
             let r = w::hit(ui, rect, ("nav", i), about, 24.0);
             let k = self.motion.on((r.id, "on"), on, FAST);
@@ -166,20 +164,34 @@ impl App {
             p.rect_filled(rect, lerp(16.0..=24.0, k), w::state(&mut self.motion, &r, fill, ink));
             w::icon(p, pos2(rect.left() + 26.0, rect.center().y), 20.0, 2.0, ink, icon, 0.0);
             p.text(pos2(rect.left() + 50.0, rect.center().y), Align2::LEFT_CENTER, name, bold(14.5), ink);
-            if r.clicked() {
-                self.open(section);
+            if r.clicked() && !on {
+                self.open(pages[0].0);
             }
         }
 
         ui.painter().rect_filled(PAGE, 28.0, self.card());
         let r = PAGE.shrink2(vec2(28.0, 0.0));
-        let name = Section::ALL.iter().find(|x| x.0 == page).map_or("", |x| tr(x.2));
-        let t = ui.painter().text(r.min + vec2(0.0, 38.0), Align2::LEFT_CENTER, name, wide(24.0), c(pal.ink));
+        let (_, name, pages) = MENU[page.group()];
+        let t = ui.painter().text(r.min + vec2(0.0, 38.0), Align2::LEFT_CENTER, tr(name), wide(24.0), c(pal.ink));
+        let mut free = r.right();
+        if pages.len() > 1 {
+            let names: Vec<&str> = pages.iter().map(|p| tr(p.1)).collect();
+            let long = |s: &&str| ui.painter().layout_no_wrap(s.to_string(), bold(14.5), ink).size().x + 34.0;
+            free -= names.iter().map(long).sum::<f32>();
+            let tabs = Rect::from_min_max(pos2(free, r.top() + 20.0), pos2(r.right(), r.top() + 56.0));
+            let now = pages.iter().position(|p| p.0 == page).unwrap_or(0);
+            if let Some(i) = self.choice(ui, tabs, "tabs", &names, now) {
+                self.open(pages[i].0);
+            }
+        } else {
+            // Справа от заголовка раздел пишет своё, например название цвета.
+            free -= 130.0;
+        }
         if let (true, Some(g)) = (page.per_game(), self.game()) {
             // Чьи настройки меняются, должно быть видно в каждом разделе.
             let ink = c(pal.on_ter_box);
             let mut job = text::LayoutJob::simple_singleline(g.name.clone(), bold(14.0), ink);
-            job.wrap = text::TextWrapping::truncate_at_width(r.right() - t.right() - 180.0);
+            job.wrap = text::TextWrapping::truncate_at_width(free - t.right() - 56.0);
             let g = ui.painter().layout_job(job);
             let chip = Rect::from_min_size(pos2(t.right() + 14.0, r.top() + 24.0), vec2(g.size().x + 28.0, 30.0));
             let hit = w::hit(ui, chip, "whose", w::info(tr("Игры")), 15.0).on_hover_text(tr("Выбрать профиль"));
@@ -201,6 +213,7 @@ impl App {
             Section::Touch => self.touch(ui, r),
             Section::Gyro => self.gyro(ui, r, st),
             Section::Check => self.check(ui, r, st),
+            Section::Link => self.link(ui, r),
             Section::Pad => self.pad(ui, r, st),
             Section::Drivers => self.drivers(ui, r, st),
             Section::App => self.program(ui, r),
@@ -407,7 +420,6 @@ impl App {
             ui.painter().text(r.min + vec2(0.0, 84.0), Align2::LEFT_CENTER, text, plain(14.5), c(pal.dim));
             return;
         };
-        ui.painter().text(pos2(r.right(), r.top() + 39.0), Align2::RIGHT_CENTER, shown.name(), plain(14.5), c(pal.dim));
         let mut y = r.top() + 74.0;
         if Model::ALIKE.contains(&info.model) {
             self.label(ui, pos2(r.left(), y + 8.0), tr("Как он называется"));
@@ -431,7 +443,13 @@ impl App {
         let card = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 86.0));
         ui.painter().rect_filled(card, 20.0, c(pal.sec_box));
         let ink = c(pal.on_sec_box);
-        ui.painter().text(card.min + vec2(18.0, 22.0), Align2::LEFT_CENTER, title, bold(15.0), ink);
+        ui.painter().text(
+            card.min + vec2(18.0, 22.0),
+            Align2::LEFT_CENTER,
+            format!("{} · {title}", shown.name()),
+            bold(15.0),
+            ink,
+        );
         let g = ui.painter().layout(text.into(), plain(14.0), ink, card.width() - 36.0);
         ui.painter().galley(card.min + vec2(18.0, 38.0), g, ink);
 

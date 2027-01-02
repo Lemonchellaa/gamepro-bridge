@@ -216,7 +216,8 @@ impl App {
             Some("games") => Some(Section::Games),
             Some("sticks") => Some(Section::Sticks),
             Some("gyro") => Some(Section::Gyro),
-            Some("check" | "link") => Some(Section::Check),
+            Some("check") => Some(Section::Check),
+            Some("link") => Some(Section::Link),
             Some("light") => Some(Section::Light),
             Some("rumble") => Some(Section::Rumble),
             Some("touch") => Some(Section::Touch),
@@ -225,7 +226,6 @@ impl App {
             Some("app") => Some(Section::App),
             _ => None,
         };
-        self.check.link = get("open").as_deref() == Some("link");
         self.wizard = match get("open").as_deref() {
             Some("hello") => Some(wizard::Page::Hello),
             Some("setup") => Some(wizard::Page::Drivers),

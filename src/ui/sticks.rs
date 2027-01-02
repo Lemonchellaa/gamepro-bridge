@@ -42,7 +42,7 @@ impl App {
         let mut v = self.cfg.trigger_full as u32;
         self.slider(ui, half(r, 1, 426.0, 70.0), tr("Курок нажат полностью на"), &mut v, 20, 100);
         self.cfg.trigger_full = v.max(low) as u8;
-        let text = tr("Если стик сам уводит в сторону, увеличьте мёртвую зону. Замер есть в разделе «Проверка».");
+        let text = tr("Если стик сам уводит в сторону, увеличьте мёртвую зону. Замер: «Геймпад», вкладка «Проверка».");
         let at = r.min + vec2(0.0, 514.0);
         ui.painter().text(at, Align2::LEFT_CENTER, text, plain(13.8), c(self.pal.dim));
     }
