@@ -160,6 +160,18 @@ fn write_autostart(user: &RegKey) -> std::io::Result<()> {
     user.create_subkey(RUN_KEY)?.0.set_value(RUN_NAME, &autostart_command()?)
 }
 
+/// Автозапуск, включённый у копии для обновления, переводит на настоящую программу.
+pub fn leave_copy(real: &Path) {
+    let Ok(run) = user().open_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE) else {
+        return;
+    };
+    if let (Ok(saved), Ok(mine)) = (run.get_value::<String, _>(RUN_NAME), autostart_command()) {
+        if saved.eq_ignore_ascii_case(&mine) {
+            let _ = run.set_value(RUN_NAME, &format!("\"{}\" {TRAY_ARG}", real.display()));
+        }
+    }
+}
+
 /// Наша ли это запись автозапуска: ведёт на этот файл или на уже переименованный прежний.
 fn ours(command: &str, exe: &Path) -> bool {
     let path = Path::new(command.trim_start_matches('"').split('"').next().unwrap_or_default());

@@ -179,6 +179,16 @@ fn new_path(exe: &Path) -> PathBuf {
     exe.with_extension("new.exe")
 }
 
+/// Настоящая программа, если запустили скачанную для обновления копию. Копию потом удаляют,
+/// поэтому ни ярлык, ни автозапуск не должны вести на неё.
+pub fn real_program(exe: &Path) -> Option<PathBuf> {
+    const END: &str = ".new.exe";
+    let name = exe.file_name()?.to_string_lossy().into_owned();
+    let (stem, end) = name.split_at_checked(name.len().checked_sub(END.len())?)?;
+    let real = exe.with_file_name(format!("{stem}.exe"));
+    (end.eq_ignore_ascii_case(END) && real.is_file()).then_some(real)
+}
+
 fn old_path(exe: &Path) -> PathBuf {
     exe.with_extension("old.exe")
 }
@@ -515,7 +525,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("stickmorph-upd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (exe, new) = (dir.join("a.exe"), dir.join("a.new.exe"));
+        assert_eq!(real_program(&new), None);
         std::fs::write(&exe, "old").unwrap();
+        assert_eq!(real_program(&new), Some(exe.clone()));
+        assert_eq!(real_program(&exe), None);
         std::fs::write(&new, "MZnew").unwrap();
         let mut r = parse_release(&json(r#""sha256:00""#)).unwrap();
         assert!(verify(&new, &r).is_err());

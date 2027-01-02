@@ -49,6 +49,19 @@ fn app() {
     if args.first().is_some_and(|a| a == update::INSTALL_ARG) {
         return update::install_main(&args[1..]);
     }
+    // Копию для обновления открыли сами, например из Проводника: запускаем настоящую программу.
+    if let Some(real) = stickmorph::run::my_exe().ok().and_then(|exe| update::real_program(&exe)) {
+        window::leave_copy(&real);
+        // Обновилась сама копия: настоящая программа осталась прежней, переносим новую и туда.
+        if args.iter().any(|a| a == update::UPDATED_ARG) {
+            if let Err(e) = stickmorph::run::my_exe().and_then(|me| std::fs::copy(me, &real)) {
+                log(&format!("обновления: {} не заменён: {e}", real.display()));
+            }
+        }
+        if std::process::Command::new(&real).args(&args).spawn().is_ok() {
+            return;
+        }
+    }
     // Сборка для проверки отката неудачного обновления.
     if option_env!("STICKMORPH_BREAK").is_some() {
         std::process::exit(3);
