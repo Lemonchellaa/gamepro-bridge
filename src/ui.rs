@@ -1,8 +1,11 @@
 //! Окно программы: Material 3 Expressive, цвета берутся из подсветки геймпада.
 
+mod settings;
+
 use crate::widgets::{self as w, bold, c, mix, plain, wide, Icon, Motion, N};
 use crate::{tray, window, Shared};
 use eframe::egui::*;
+use settings::Section;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use stickmorph::config::{default_target, Config, Target};
@@ -29,37 +32,10 @@ pub fn zoom() -> f32 {
     ZOOM
 }
 
-const COLORS: [(&str, [u8; 3]); 12] = [
-    ("Красный", [0xE5, 0x53, 0x4B]),
-    ("Оранжевый", [0xEF, 0x7A, 0x3A]),
-    ("Янтарный", [0xE0, 0x9A, 0x2B]),
-    ("Жёлтый", [0xE8, 0xC9, 0x3A]),
-    ("Салатовый", [0x9C, 0xCB, 0x3B]),
-    ("Зелёный", [0x4F, 0xB3, 0x5A]),
-    ("Бирюзовый", [0x22, 0xB8, 0xB0]),
-    ("Голубой", [0x45, 0xB7, 0xF0]),
-    ("Синий", [0x4D, 0x8D, 0xFF]),
-    ("Фиолетовый", [0x9F, 0x5B, 0xF0]),
-    ("Розовый", [0xD7, 0x65, 0xB4]),
-    ("Белый", [0xF2, 0xF4, 0xF8]),
-];
-
-/// Окошко с подробными настройками.
-#[derive(Clone, Copy, PartialEq)]
-enum Panel {
-    Light,
-    Touch,
-    Pad,
-    Drivers,
-}
-
 /// Левый верхний угол рисунка геймпада (520×318) в окне.
-const PAD: Vec2 = vec2(48.0, 114.0);
-const STAGE: Rect = Rect { min: pos2(16.0, 48.0), max: pos2(600.0, 440.0) };
-const TARGET: Rect = Rect { min: pos2(226.0, 368.0), max: pos2(390.0, 414.0) };
-
-/// Значок выбора языка в заголовке.
-const LANG: Pos2 = pos2(796.0, 24.0);
+const PAD: Vec2 = vec2(48.0, 190.0);
+const STAGE: Rect = Rect { min: pos2(16.0, 48.0), max: pos2(600.0, 584.0) };
+const TARGET: Rect = Rect { min: pos2(226.0, 444.0), max: pos2(390.0, 490.0) };
 
 /// Кнопка, подпись, место на рисунке (x, y, ширина, высота), скругление.
 #[rustfmt::skip]
@@ -109,7 +85,7 @@ impl Shapes {
         Self {
             outline: body_outline(),
             keys: keys.collect(),
-            big: cookie(N, 12, 186.0, 0.028),
+            big: cookie(N, 12, 210.0, 0.028),
             dot: cookie(N, 8, 15.0, 0.0),
             dot_on: cookie(N, 8, 19.5, 0.055),
             motors: [cookie(N, 9, 22.0, 0.045), cookie(N, 7, 15.0, 0.065)],
@@ -121,15 +97,16 @@ pub struct App {
     shared: Shared,
     /// Открыто окошко «Что нового».
     show_notes: bool,
-    panel: Option<Panel>,
-    /// Для какого подключения и когда узнавали, скрыт ли геймпад; `None` — окошко драйверов закрыто.
+    /// Открытый раздел настроек; `None` — главный экран.
+    page: Option<Section>,
+    /// Раздел, который откроет шестерёнка: последний открытый.
+    last: Section,
+    /// Для какого подключения и когда узнавали, скрыт ли геймпад; `None` — раздел драйверов закрыт.
     hiding_for: Option<(Option<Link>, Instant)>,
     /// Включают скрытие: запомнить это в настройках, когда получится.
     hiding_wanted: bool,
     /// Открыт выбор кнопки Xbox.
     choosing: bool,
-    /// Открыт выбор языка.
-    choosing_lang: bool,
     cfg: Config,
     unsaved: bool,
     autostart: bool,
@@ -171,17 +148,17 @@ impl App {
         #[cfg(not(feature = "demo"))]
         shared.setup.refresh();
         // Без USBip игры геймпад не увидят, поэтому сразу предлагаем установить.
-        let panel = (!shared.setup.items()[0].installed).then_some(Panel::Drivers);
+        let page = (!shared.setup.items()[0].installed).then_some(Section::Drivers);
         watch(ctx.clone(), shared.clone(), Arc::downgrade(&alive));
         #[allow(unused_mut)]
         let mut app = Self {
             shared,
             show_notes: false,
-            panel,
+            page,
+            last: Section::Light,
             hiding_for: None,
             hiding_wanted: false,
             choosing: false,
-            choosing_lang: false,
             cfg,
             unsaved: false,
             autostart: window::autostart(),
@@ -213,13 +190,14 @@ impl App {
         use crate::demo::{button, get};
         self.selected = get("sel").map_or(Btn::Cross, |b| button(&b));
         self.choosing = get("open").as_deref() == Some("menu");
-        self.choosing_lang = get("open").as_deref() == Some("lang");
         self.show_notes = get("open").as_deref() == Some("notes");
-        self.panel = match get("open").as_deref() {
-            Some("light") => Some(Panel::Light),
-            Some("touch") => Some(Panel::Touch),
-            Some("pad") => Some(Panel::Pad),
-            Some("drivers") => Some(Panel::Drivers),
+        self.page = match get("open").as_deref() {
+            Some("light") => Some(Section::Light),
+            Some("rumble") => Some(Section::Rumble),
+            Some("touch") => Some(Section::Touch),
+            Some("pad") => Some(Section::Pad),
+            Some("drivers") => Some(Section::Drivers),
+            Some("app") => Some(Section::App),
             _ => None,
         };
         self.autostart = get("auto").as_deref() != Some("0");
@@ -312,19 +290,17 @@ impl eframe::App for App {
 
         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
             self.title_bar(ui);
-            self.stage(ui, &status);
-            self.light(ui);
-            self.battery(ui, &status);
-            self.settings(ui, &status);
+            if let Some(page) = self.page {
+                self.settings(ui, &status, page);
+            } else {
+                self.stage(ui, &status);
+                self.battery(ui, &status);
+                self.sections(ui, &status);
+            }
         });
-        self.target_menu(ctx);
-        self.lang_menu(ctx);
-        match self.panel {
-            Some(Panel::Light) => self.light_panel(ctx),
-            Some(Panel::Touch) => self.touch_panel(ctx),
-            Some(Panel::Pad) => self.pad_panel(ctx, &status),
-            Some(Panel::Drivers) => self.drivers_panel(ctx, &status),
-            None => {}
+        if self.page.is_none() {
+            self.hiding_for = None;
+            self.target_menu(ctx);
         }
         if self.hiding_wanted {
             match self.shared.setup.hiding() {
@@ -430,12 +406,7 @@ impl App {
         }
 
         for (x, icon, name) in [
-            (LANG.x, Icon::Globe, tr("Язык")),
-            (
-                840.0,
-                if self.dark { Icon::Sun } else { Icon::Moon },
-                if self.dark { tr("Светлая тема") } else { tr("Тёмная тема") },
-            ),
+            (840.0, Icon::Gear, tr("Настройки")),
             (884.0, Icon::Minimize, tr("Свернуть")),
             (928.0, Icon::Close, tr("Закрыть")),
         ] {
@@ -444,12 +415,12 @@ impl App {
                 match icon {
                     Icon::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
                     Icon::Close => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
-                    Icon::Globe => self.choosing_lang = true,
-                    _ => self.cfg.dark = Some(!self.dark),
+                    _ if self.page.is_some() => self.page = None,
+                    _ => self.open(self.last),
                 }
             }
         }
-        self.update_strip(ui, &phase, at.x + 26.0, 766.0);
+        self.update_strip(ui, &phase, at.x + 26.0, 810.0);
     }
 
     /// Полоса в заголовке, когда есть новая версия.
@@ -493,7 +464,7 @@ impl App {
         let live = self.motion.on("live", on, COLOR);
         let big = mix(c(pal.body), c(pal.pri_box), live);
         let p = ui.painter().with_clip_rect(STAGE);
-        w::blob(&p, pos2(308.0, 248.0), self.shapes.big.iter().copied(), turn, big);
+        w::blob(&p, pos2(308.0, 324.0), self.shapes.big.iter().copied(), turn, big);
 
         let missing = !self.shared.setup.items()[0].installed;
         let message = st.error.clone().map(|e| (e, true)).or_else(|| self.note.clone().map(|n| (n, false)));
@@ -524,7 +495,7 @@ impl App {
                 let area = Rect::from_min_max(pos2(30.0, 64.0), pos2(a.x + 14.0, 104.0));
                 let about = w::info(tr("О геймпаде"));
                 if w::hit(ui, area, "pad", about, 18.0).on_hover_text(tr("О геймпаде")).clicked() {
-                    self.panel = Some(Panel::Pad);
+                    self.open(Section::Pad);
                 }
             }
             let (text, icon, fill, ink) = match (on, st.xbox) {
@@ -538,7 +509,7 @@ impl App {
             let about = WidgetInfo::labeled(WidgetType::Button, true, format!("{text}, {}", tr("Драйверы")));
             let r = w::hit(ui, rect, "drivers", about, 18.0).on_hover_text(tr("Драйверы"));
             if r.clicked() {
-                self.panel = Some(Panel::Drivers);
+                self.open(Section::Drivers);
             }
             ui.painter().rect_filled(rect, 18.0, w::state(&mut self.motion, &r, c(fill), c(ink)));
             ui.painter().galley(pos2(rect.left() + lead, 84.0 - g.size().y / 2.0), g, c(ink));
@@ -551,7 +522,7 @@ impl App {
 
         let name = KEYS.iter().find(|x| x.0 == self.selected).map_or("", |x| tr(x.1));
         let ink = mix(c(pal.ink), c(pal.on_pri_box), live);
-        ui.painter().text(pos2(308.0, 354.0), Align2::CENTER_CENTER, trf("{} в игре", &[&name]), bold(14.0), ink);
+        ui.painter().text(pos2(308.0, 430.0), Align2::CENTER_CENTER, trf("{} в игре", &[&name]), bold(14.0), ink);
         let t = self.cfg.target(self.selected);
         let about = WidgetInfo::labeled(WidgetType::ComboBox, true, trf("{} в игре: {}", &[&name, &t.label()]));
         let r = w::hit(ui, TARGET, "target", about, 23.0);
@@ -582,238 +553,6 @@ impl App {
         c(self.pal.card).gamma_multiply(if self.blurred { 0.6 } else { 1.0 })
     }
 
-    fn light(&mut self, ui: &mut Ui) {
-        let pal = self.pal;
-        let card = Rect::from_min_max(pos2(16.0, 448.0), pos2(600.0, 584.0));
-        ui.painter().rect_filled(card, 28.0, self.card());
-        let t = ui.painter().text(pos2(40.0, 474.0), Align2::LEFT_CENTER, tr("Подсветка"), bold(16.0), c(pal.ink));
-        let name = COLORS.iter().find(|x| x.1 == self.cfg.color).map_or(tr("Свой цвет"), |x| tr(x.0));
-        ui.painter().text(pos2(t.right() + 10.0, 474.5), Align2::LEFT_CENTER, name, plain(14.5), c(pal.dim));
-        let width = ui.painter().layout_no_wrap(tr("Настроить").into(), bold(14.5), Color32::WHITE).size().x + 34.0;
-        let more = Rect::from_min_max(pos2(584.0 - width.max(110.0), 458.0), pos2(584.0, 490.0));
-        if w::pill(ui, &mut self.motion, more, tr("Настроить"), c(pal.sec_box), c(pal.on_sec_box), 16.0, 16.0).clicked()
-        {
-            self.panel = Some(Panel::Light);
-        }
-        for (i, (name, rgb)) in COLORS.into_iter().enumerate() {
-            let at = pos2(54.0 + 46.2 * i as f32, 513.0);
-            let on = self.cfg.color == rgb;
-            let about = WidgetInfo::selected(WidgetType::RadioButton, true, on, tr(name));
-            let r =
-                w::hit(ui, Rect::from_center_size(at, Vec2::splat(42.0)), name, about, 21.0).on_hover_text(tr(name));
-            if r.clicked() && !on {
-                self.cfg.color = rgb;
-                self.turns += 1;
-            }
-            let m = &mut self.motion;
-            let k = m.on((r.id, "on"), on, FAST);
-            let grow = 1.0 + 0.08 * m.on((r.id, "over"), r.hovered(), FAST);
-            let p = ui.painter();
-            if name == "Белый" && !self.dark {
-                // Тонкий ободок, иначе белый теряется на светлой карточке.
-                w::blob(p, at, w::morph(&self.shapes.dot, &self.shapes.dot_on, k, grow * 1.08), 0.0, c(pal.track));
-            }
-            w::blob(p, at, w::morph(&self.shapes.dot, &self.shapes.dot_on, k, grow), 0.0, c(rgb));
-            if on {
-                w::icon(p, at, 20.0, 2.8, Color32::from_rgb(0x11, 0x13, 0x18), Icon::Check, 0.0);
-            }
-        }
-
-        // Режимы одной строкой: ширина по надписи, выбранный круглее и ярче.
-        let gap = 3.0;
-        let (x0, x1) = (32.0, 584.0);
-        let sizes =
-            Effect::ALL.map(|e| ui.painter().layout_no_wrap(tr(e.1).into(), bold(14.5), Color32::WHITE).size().x);
-        let pad = (x1 - x0 - gap * 5.0 - sizes.iter().sum::<f32>()) / 6.0;
-        // Свои номера, потому что «Вибрация» есть и среди ползунков.
-        ui.push_id("effects", |ui| {
-            let mut x = x0;
-            for (i, (effect, name)) in Effect::ALL.into_iter().enumerate() {
-                let rect = Rect::from_min_size(pos2(x, 541.0), vec2(sizes[i] + pad, 34.0));
-                x = rect.right() + gap;
-                let on = self.cfg.effect == effect;
-                let k = self.motion.on(("effect", i), on, FAST);
-                let fill = mix(c(pal.sec_box), c(pal.pri), k);
-                let ink = mix(c(pal.on_sec_box), c(pal.on_pri), k);
-                let left = lerp(if i == 0 { 17.0 } else { 7.0 }..=17.0, k);
-                let right = lerp(if i == 5 { 17.0 } else { 7.0 }..=17.0, k);
-                if w::pill(ui, &mut self.motion, rect, tr(name), fill, ink, left, right).clicked() {
-                    self.cfg.effect = effect;
-                }
-            }
-        });
-    }
-
-    /// Окошко поверх программы. `false` — его закрыли.
-    fn dialog(&mut self, ctx: &Context, title: &str, size: Vec2, body: impl FnOnce(&mut Self, &mut Ui, Rect)) -> bool {
-        let pal = self.pal;
-        let rect = Rect::from_center_size((SIZE / 2.0).to_pos2(), size);
-        let mut open = true;
-        Area::new(Id::new("dialog")).order(Order::Foreground).fixed_pos(Pos2::ZERO).show(ctx, |ui| {
-            let (all, back) = ui.allocate_exact_size(SIZE, Sense::click());
-            ui.painter().rect_filled(all, 0.0, Color32::from_black_alpha(120));
-            ui.interact(rect, ui.id().with("card"), Sense::click());
-            ui.painter().rect_filled(rect, 28.0, c(pal.menu));
-            ui.painter().text(rect.min + vec2(28.0, 38.0), Align2::LEFT_CENTER, title, wide(24.0), c(pal.ink));
-            let at = pos2(rect.right() - 40.0, rect.top() + 38.0);
-            let close = w::icon_button(ui, &mut self.motion, &pal, at, Icon::Close, tr("Готово"), 0.0);
-            open = !(back.clicked() || close.clicked() || ui.input(|i| i.key_pressed(Key::Escape)));
-            body(self, ui, rect.shrink2(vec2(28.0, 0.0)));
-        });
-        open
-    }
-
-    /// Название и значение над ползунком.
-    fn slider(&mut self, ui: &Ui, area: Rect, name: &str, value: &mut u32, min: u32, max: u32) {
-        let pal = self.pal;
-        let p = ui.painter();
-        p.text(area.left_top() + vec2(0.0, 10.0), Align2::LEFT_CENTER, name, bold(15.0), c(pal.ink));
-        p.text(area.right_top() + vec2(0.0, 10.0), Align2::RIGHT_CENTER, format!("{value}%"), wide(18.0), c(pal.ink));
-        let mut v = value.saturating_sub(min);
-        w::slider(ui, &mut self.motion, &pal, area.with_min_y(area.top() + 26.0), name, &mut v, max - min, 0.0);
-        *value = v + min;
-    }
-
-    /// Справка на карточке: заголовок и строки «действие — что будет».
-    fn help(&self, ui: &Ui, rect: Rect, title: &str, rows: &[(&str, &str)]) {
-        let pal = self.pal;
-        let p = ui.painter();
-        p.rect_filled(rect, 20.0, c(pal.sec_box));
-        let ink = c(pal.on_sec_box);
-        p.text(rect.min + vec2(18.0, 22.0), Align2::LEFT_CENTER, title, bold(15.0), ink);
-        for (i, (what, does)) in rows.iter().enumerate() {
-            let y = 48.0 + 23.0 * i as f32;
-            p.text(rect.min + vec2(18.0, y), Align2::LEFT_CENTER, what, bold(14.0), ink);
-            p.text(rect.min + vec2(222.0, y), Align2::LEFT_CENTER, does, plain(14.0), ink);
-        }
-    }
-
-    fn light_panel(&mut self, ctx: &Context) {
-        // Диоды вокруг стиков есть только у GPS13B.
-        let sticks = self.model.is_none_or(|m| m == Model::Gps13b);
-        let size = vec2(576.0, if sticks { 416.0 } else { 262.0 });
-        let open = self.dialog(ctx, tr("Подсветка"), size, |me, ui, r| {
-            let pal = me.pal;
-            let half = (r.width() - 24.0) / 2.0;
-            let cell = |col: f32, y: f32, h: f32| {
-                Rect::from_min_size(pos2(r.left() + (half + 24.0) * col, r.top() + y), vec2(half, h))
-            };
-            let mut v = me.cfg.brightness as u32;
-            me.slider(ui, cell(0.0, 74.0, 70.0), tr("Яркость"), &mut v, 0, 100);
-            me.cfg.brightness = v as u8;
-            let mut v = me.cfg.light_speed as u32;
-            me.slider(ui, cell(1.0, 74.0, 70.0), tr("Скорость эффекта"), &mut v, 0, 100);
-            me.cfg.light_speed = v as u8;
-
-            let area = cell(0.0, 164.0, 70.0);
-            let name = area.left_top() + vec2(0.0, 10.0);
-            ui.painter().text(name, Align2::LEFT_CENTER, tr("Свой оттенок"), bold(15.0), c(pal.ink));
-            let mut hue = hue_of(me.cfg.color);
-            if w::hue(ui, &pal, area.with_min_y(area.top() + 26.0), tr("Свой оттенок"), &mut hue) {
-                me.cfg.color = hue_color(hue);
-            }
-            let on = &mut me.cfg.low_battery_pulse;
-            w::tile(
-                ui,
-                &mut me.motion,
-                &pal,
-                cell(1.0, 168.0, 64.0),
-                Icon::Pulse,
-                tr("Пульсация"),
-                tr("От 30% и ниже"),
-                on,
-            );
-
-            if !sticks {
-                return;
-            }
-            let rows = [
-                (tr("Options + вниз"), tr("тускнеют, в конце гаснут совсем")),
-                (tr("Options + вверх"), tr("светят ярче")),
-                (tr("Options + влево, вправо"), tr("меняют эффект")),
-            ];
-            let card = Rect::from_min_max(pos2(r.left(), r.top() + 254.0), pos2(r.right(), r.bottom() - 24.0));
-            me.help(ui, card, tr("Диоды вокруг стиков настраиваются на геймпаде"), &rows);
-            ui.painter().text(
-                card.min + vec2(18.0, 117.0),
-                Align2::LEFT_CENTER,
-                tr("Стрелки на крестовине. Нажатия увидит и игра."),
-                plain(13.8),
-                c(pal.on_sec_box),
-            );
-        });
-        if !open {
-            self.panel = None;
-        }
-    }
-
-    /// Что за геймпад подключён и насколько он проверен.
-    fn pad_panel(&mut self, ctx: &Context, st: &Status) {
-        let (Some(info), Some(shown)) = (&st.pad, self.model) else {
-            self.panel = None;
-            return;
-        };
-        let alike = Model::ALIKE.contains(&info.model);
-        let size = vec2(576.0, if alike { 462.0 } else { 326.0 });
-        let open = self.dialog(ctx, shown.name(), size, |me, ui, r| {
-            let pal = me.pal;
-            let mut y = r.top() + 74.0;
-            if alike {
-                let p = ui.painter();
-                p.text(pos2(r.left(), y + 8.0), Align2::LEFT_CENTER, tr("Как он называется"), bold(15.0), c(pal.ink));
-                let wide = (r.width() - 6.0) / 3.0;
-                for (i, m) in Model::ALIKE.into_iter().enumerate() {
-                    let cell = Rect::from_min_size(pos2(r.left() + (wide + 3.0) * i as f32, y + 26.0), vec2(wide, 40.0));
-                    let on = m == shown;
-                    let k = me.motion.on(("model", i), on, FAST);
-                    let fill = mix(c(pal.sec_box), c(pal.pri), k);
-                    let ink = mix(c(pal.on_sec_box), c(pal.on_pri), k);
-                    let left = lerp(if i == 0 { 20.0 } else { 7.0 }..=20.0, k);
-                    let right = lerp(if i == 2 { 20.0 } else { 7.0 }..=20.0, k);
-                    let name = if m == Model::Other { tr("Другой") } else { m.name() };
-                    if w::pill(ui, &mut me.motion, cell, name, fill, ink, left, right).clicked() {
-                        me.cfg.model = (m != info.model).then_some(m);
-                    }
-                }
-                let text =
-                    tr("Эти геймпады представляются компьютеру одинаково. Если название неверное, поправьте его.");
-                let g = ui.painter().layout(text.into(), plain(14.0), c(pal.dim), r.width());
-                ui.painter().galley(pos2(r.left(), y + 78.0), g, c(pal.dim));
-                y += 136.0;
-            }
-            let (title, text) = if shown.tested() {
-                (tr("Модель проверена"), tr("Программу делали и проверяли на этом геймпаде."))
-            } else {
-                (tr("Экспериментальная поддержка"), tr("На настоящем геймпаде этой модели программу ещё не проверяли. Попробуйте кнопки, вибрацию и подсветку и расскажите, что работает."))
-            };
-            let card = Rect::from_min_max(pos2(r.left(), y), pos2(r.right(), y + 86.0));
-            ui.painter().rect_filled(card, 20.0, c(pal.sec_box));
-            let ink = c(pal.on_sec_box);
-            ui.painter().text(card.min + vec2(18.0, 22.0), Align2::LEFT_CENTER, title, bold(15.0), ink);
-            let g = ui.painter().layout(text.into(), plain(14.0), ink, card.width() - 36.0);
-            ui.painter().galley(card.min + vec2(18.0, 38.0), g, ink);
-
-            let tile = Rect::from_min_max(pos2(r.left(), y + 98.0), pos2(r.right(), y + 162.0));
-            let about = tr("Когда геймпад подключился или отключился");
-            let on = &mut me.cfg.notify;
-            w::tile(ui, &mut me.motion, &pal, tile, Icon::Bell, tr("Уведомления"), about, on);
-
-            let row = Rect::from_min_max(pos2(r.left(), r.bottom() - 66.0), pos2(r.right(), r.bottom() - 24.0));
-            let label = tr("Рассказать на GitHub");
-            let width = ui.painter().layout_no_wrap(label.into(), bold(14.5), ink).size().x + 44.0;
-            let button = row.with_min_x(row.right() - width);
-            if w::pill(ui, &mut me.motion, button, label, c(pal.pri), c(pal.on_pri), 21.0, 21.0).clicked() {
-                window::browse(&info.report_url(shown));
-            }
-            let text = tr("Откроется страница с формой. Отправите её вы сами.");
-            let g = ui.painter().layout(text.into(), plain(13.8), c(pal.dim), button.left() - r.left() - 20.0);
-            ui.painter().galley(pos2(r.left(), row.center().y - g.size().y / 2.0), g, c(pal.dim));
-        });
-        if !open {
-            self.panel = None;
-        }
-    }
-
     /// Вместо названия геймпада, пока нет USBip: что случилось и кнопка установки.
     fn driver_strip(&mut self, ui: &Ui) {
         let pal = self.pal;
@@ -827,207 +566,7 @@ impl App {
         let g = ui.painter().layout(text.into(), bold(14.0), ink, button.left() - rect.left() - 36.0);
         ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - g.size().y / 2.0), g, ink);
         if w::pill(ui, &mut self.motion, button, label, c(pal.err), c(pal.on_err), 18.0, 18.0).clicked() {
-            self.panel = Some(Panel::Drivers);
-        }
-    }
-
-    /// Драйверы: что установлено и установка недостающего.
-    fn drivers_panel(&mut self, ctx: &Context, st: &Status) {
-        let items = self.shared.setup.items();
-        // Сразу после установки HidHide ещё не работает, нужна перезагрузка.
-        let ready = items[1].installed && items[1].step == Step::Idle;
-        // Геймпад только подключился, и программа ещё прячет его: спросим снова.
-        let late = st.link.is_some()
-            && self.cfg.hide_pad
-            && matches!(self.shared.setup.hiding(), Hiding::Known { on: false, .. });
-        if late {
-            ctx.request_repaint_after(DRIVERS_EVERY);
-        }
-        let stale = |(link, at): (Option<Link>, Instant)| link != st.link || late && at.elapsed() >= DRIVERS_EVERY;
-        if ready && self.hiding_for.is_none_or(stale) {
-            self.hiding_for = Some((st.link, Instant::now()));
-            #[cfg(not(feature = "demo"))]
-            self.shared.setup.look_at_hiding();
-        }
-        let size = vec2(576.0, if ready { 432.0 } else { 352.0 });
-        let open = self.dialog(ctx, tr("Драйверы"), size, |me, ui, r| {
-            let busy = items.iter().any(Item::busy);
-            for (i, (part, item)) in Part::ALL.into_iter().zip(&items).enumerate() {
-                let top = r.top() + 74.0 + 104.0 * i as f32;
-                let card = Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), top + 96.0));
-                me.driver(ui, card, part, item, busy);
-            }
-            let text = tr("Установщики скачиваются со страниц авторов на GitHub и сверяются по контрольной сумме. Перед установкой Windows спросит разрешение.");
-            let dim = c(me.pal.dim);
-            let g = ui.painter().layout(text.into(), plain(13.8), dim, r.width());
-            ui.painter().galley(pos2(r.left(), r.bottom() - 64.0), g, dim);
-            if ready {
-                let top = r.top() + 282.0;
-                let rect = Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), top + 72.0));
-                me.hiding(ui, rect, st.link.is_some());
-            }
-        });
-        if !open {
-            self.panel = None;
-            self.hiding_for = None;
-        }
-    }
-
-    /// Переключатель «Скрывать настоящий геймпад».
-    fn hiding(&mut self, ui: &Ui, rect: Rect, connected: bool) {
-        let pal = self.pal;
-        let state = self.shared.setup.hiding();
-        let (mut on, about) = match &state {
-            Hiding::Unknown => (self.cfg.hide_pad, tr("Проверяю…").to_string()),
-            Hiding::Busy(on) => (*on, tr("Меняю настройку HidHide…").into()),
-            Hiding::Failed(e) => (false, trf("Не вышло: {}", &[e])),
-            Hiding::Known { on, fresh } => {
-                // Без геймпада прятать нечего, но при подключении он будет скрыт.
-                let on = *on || self.cfg.hide_pad && !connected;
-                let text = match (on, fresh) {
-                    (true, true) => tr("Готово. Если игра уже открыта, перезапустите её."),
-                    (true, false) => tr("Игры видят только Xbox 360. Без программы геймпад им не виден."),
-                    (false, true) => tr("Готово. Геймпад снова виден всем программам."),
-                    (false, false) => tr("Сейчас игры могут видеть сразу два геймпада."),
-                };
-                (on, text.into())
-            }
-        };
-        let name = tr("Скрывать настоящий геймпад от игр");
-        if !w::tile(ui, &mut self.motion, &pal, rect, Icon::Hidden, name, &about, &mut on)
-            || matches!(state, Hiding::Unknown | Hiding::Busy(_))
-        {
-            return;
-        }
-        self.shared.setup.set_hiding(on);
-        self.hiding_wanted = on;
-        if !on {
-            // Сразу, иначе движок спрячет геймпад снова.
-            self.cfg.hide_pad = false;
-        }
-    }
-
-    fn driver(&mut self, ui: &mut Ui, card: Rect, part: Part, item: &Item, busy: bool) {
-        let pal = self.pal;
-        let failed = matches!(item.step, Step::Failed(_));
-        let (fill, ink) = if failed { (pal.err_box, pal.on_err_box) } else { (pal.sec_box, pal.on_sec_box) };
-        let (fill, ink) = (c(fill), c(ink));
-        ui.painter().rect_filled(card, 24.0, fill);
-        if let Step::Downloading(percent) = item.step {
-            // Карточка заполняется по мере загрузки.
-            let k = self.motion.to(("download", part.name()), percent as f32 / 100.0, COLOR).clamp(0.0, 1.0);
-            let done = card.with_max_x(card.left() + card.width() * k);
-            ui.painter().with_clip_rect(done).rect_filled(card, 24.0, mix(fill, c(pal.pri), 0.3));
-        }
-
-        let text = match (&item.step, part) {
-            (Step::Downloading(p), _) => trf("Скачиваю: {}%", &[p]),
-            (Step::Installing, _) => tr("Устанавливаю. Если Windows спросит разрешение, нажмите «Да».").into(),
-            (Step::Done, _) => tr("Установлен. Перезагрузите компьютер, чтобы драйвер заработал.").into(),
-            (Step::Failed(e), _) => trf("Не установился: {}.", &[e]),
-            (Step::Idle, Part::Usbip) => tr("Создаёт виртуальный Xbox 360. Без него игры не увидят геймпад.").into(),
-            (Step::Idle, Part::HidHide) => {
-                tr("Прячет настоящий геймпад, чтобы игры не видели сразу два. Ставить не обязательно.").into()
-            }
-        };
-        let (label, ready) = match (item.installed, failed) {
-            (true, _) if part == Part::HidHide && item.step == Step::Idle => (tr("Настроить"), true),
-            (true, _) => (tr("Установлен"), false),
-            (_, true) => (tr("Повторить"), true),
-            _ => (tr("Установить"), true),
-        };
-        let width = ui.painter().layout_no_wrap(label.into(), bold(14.5), ink).size().x + 40.0;
-        let place = Rect::from_center_size(pos2(card.right() - 18.0 - width / 2.0, card.center().y), vec2(width, 40.0));
-        // Место под кнопку остаётся, чтобы текст не прыгал.
-        let room = place.left() - card.left() - 40.0;
-        let g = ui.painter().layout(text, plain(14.0), ink, room);
-        let top = card.center().y - (g.size().y + 24.0) / 2.0;
-        ui.painter().text(pos2(card.left() + 20.0, top + 9.0), Align2::LEFT_CENTER, part.name(), bold(16.0), ink);
-        ui.painter().galley(pos2(card.left() + 20.0, top + 24.0), g, ink);
-        if item.busy() {
-            return;
-        }
-        if !ready {
-            let at = pos2(place.left() + 8.0, place.center().y);
-            w::icon(ui.painter(), at, 20.0, 2.2, ink, Icon::Check, 0.0);
-            ui.painter().text(at + vec2(16.0, 0.0), Align2::LEFT_CENTER, label, bold(14.5), ink);
-            return;
-        }
-        let (fill, on) = if failed { (pal.err, pal.on_err) } else { (pal.pri, pal.on_pri) };
-        // Одинаковые надписи на двух карточках: номера кнопок нужны свои.
-        let clicked = ui.push_id(part.name(), |ui| {
-            // Пока ставится один драйвер, второй ждёт.
-            let k = if busy && !item.installed { 0.4 } else { 1.0 };
-            let (fill, on) = (c(fill).gamma_multiply(k), c(on).gamma_multiply(k));
-            w::pill(ui, &mut self.motion, place, label, fill, on, 20.0, 20.0).clicked()
-        });
-        if clicked.inner {
-            if !item.installed {
-                self.shared.setup.install_async(part, window::handle());
-            } else if let Some(exe) = hidhide::client() {
-                window::browse(&exe.to_string_lossy());
-            }
-        }
-    }
-
-    fn touch_panel(&mut self, ctx: &Context) {
-        let open = self.dialog(ctx, tr("Тачпад"), vec2(576.0, 416.0), |me, ui, r| {
-            let pal = me.pal;
-            let half = (r.width() - 12.0) / 2.0;
-            let cell =
-                |col: f32| Rect::from_min_size(pos2(r.left() + (half + 12.0) * col, r.top() + 74.0), vec2(half, 64.0));
-            let m = &mut me.motion;
-            w::tile(
-                ui,
-                m,
-                &pal,
-                cell(0.0),
-                Icon::Mouse,
-                tr("Мышь"),
-                tr("Тачпад двигает курсор"),
-                &mut me.cfg.touch_mouse,
-            );
-            w::tile(
-                ui,
-                m,
-                &pal,
-                cell(1.0),
-                Icon::Tap,
-                tr("Касание"),
-                tr("Коснуться, чтобы щёлкнуть"),
-                &mut me.cfg.touch_tap,
-            );
-            let half = (r.width() - 24.0) / 2.0;
-            let cell =
-                |col: f32| Rect::from_min_size(pos2(r.left() + (half + 24.0) * col, r.top() + 158.0), vec2(half, 70.0));
-            let (min, max) = (*Config::TOUCH_SPEED.start() as u32, *Config::TOUCH_SPEED.end() as u32);
-            let mut v = me.cfg.touch_speed as u32;
-            me.slider(ui, cell(0.0), tr("Скорость курсора"), &mut v, min, max);
-            me.cfg.touch_speed = v as u16;
-            let mut v = me.cfg.touch_scroll as u32;
-            me.slider(ui, cell(1.0), tr("Скорость прокрутки"), &mut v, min, max);
-            me.cfg.touch_scroll = v as u16;
-
-            let busy = me.cfg.target(Btn::Touch);
-            let press = match busy {
-                Target::None => tr("левая кнопка, можно перетаскивать").to_string(),
-                t => trf("занято кнопкой {} в игре", &[&t.label()]),
-            };
-            let rows = [
-                (tr("Один палец"), tr("двигает курсор")),
-                (tr("Два пальца"), tr("прокручивают")),
-                (tr("Нажать"), press.as_str()),
-                (
-                    tr("Нажать двумя пальцами"),
-                    if busy == Target::None { tr("правая кнопка") } else { tr("то же самое") },
-                ),
-                (tr("Коснуться двумя"), if me.cfg.touch_tap { tr("правая кнопка") } else { tr("выключено") }),
-            ];
-            let card = Rect::from_min_max(pos2(r.left(), r.top() + 238.0), pos2(r.right(), r.bottom() - 20.0));
-            me.help(ui, card, tr("Жесты"), &rows);
-        });
-        if !open {
-            self.panel = None;
+            self.open(Section::Drivers);
         }
     }
 
@@ -1117,82 +656,6 @@ impl App {
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui, st: &Status) {
-        let pal = self.pal;
-        let card = self.card();
-        let (x0, x1) = (608.0, 944.0);
-        let area = |y0: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
-        let head = |ui: &Ui, y: f32, name: &str, value: u32| {
-            ui.painter().text(pos2(x0 + 20.0, y), Align2::LEFT_CENTER, name, bold(16.0), c(pal.ink));
-            ui.painter().text(pos2(x1 - 20.0, y), Align2::RIGHT_CENTER, format!("{value}%"), wide(21.0), c(pal.ink));
-        };
-        let track = |y: f32| Rect::from_center_size(pos2((x0 + x1) / 2.0, y), vec2(296.0, 44.0));
-        let m = &mut self.motion;
-
-        ui.painter().rect_filled(area(144.0, 336.0), CornerRadius { nw: 28, ne: 28, sw: 6, se: 6 }, card);
-        head(ui, 168.0, tr("Вибрация"), self.cfg.vibration as u32);
-        let power = st.motors.0.max(st.motors.1) as f32 / 255.0;
-        let wave = if power > 0.0 { 0.35 + 0.65 * power } else { 0.0 };
-        let mut v = self.cfg.vibration as u32;
-        w::slider(ui, m, &pal, track(224.0), tr("Вибрация"), &mut v, 150, wave);
-        self.cfg.vibration = v as u16;
-        if self.testing.is_some_and(|t| t.1 < Instant::now()) {
-            self.testing = None;
-        }
-        let active = |x: Motor| self.testing.is_some_and(|t| t.0 == x);
-        let l = m.on("test left", active(Motor::Left), FAST);
-        let r = m.on("test right", active(Motor::Right), FAST);
-        let split = x0 + 20.0 + 292.0 * (1.0 + 0.3 * l) / (2.0 + 0.3 * (l + r));
-        let row = area(278.0, 320.0);
-        for (motor, text, rect, k, left, right) in [
-            (Motor::Left, tr("Левый мотор"), row.with_min_x(x0 + 20.0).with_max_x(split), l, 22.0, lerp(8.0..=22.0, l)),
-            (
-                Motor::Right,
-                tr("Правый мотор"),
-                row.with_min_x(split + 4.0).with_max_x(x1 - 20.0),
-                r,
-                lerp(8.0..=22.0, r),
-                22.0,
-            ),
-        ] {
-            let fill = mix(c(pal.sec_box), c(pal.pri), k);
-            let ink = mix(c(pal.on_sec_box), c(pal.on_pri), k);
-            if w::pill(ui, m, rect, text, fill, ink, left, right).clicked() {
-                lock(&self.shared.engine).test_motor(motor);
-                self.testing = Some((motor, Instant::now() + Duration::from_millis(900)));
-            }
-        }
-
-        ui.painter().rect_filled(area(339.0, 440.0), CornerRadius { nw: 6, ne: 6, sw: 28, se: 28 }, card);
-        head(ui, 363.0, tr("Мёртвая зона"), self.cfg.deadzone as u32);
-        let mut v = self.cfg.deadzone as u32;
-        w::slider(ui, m, &pal, track(406.0), tr("Мёртвая зона"), &mut v, 30, 0.0);
-        self.cfg.deadzone = v as u8;
-
-        let half = area(448.0, 512.0);
-        let (a, b) = (half.with_max_x(772.0), half.with_min_x(780.0));
-        if w::tile(ui, m, &pal, a, Icon::Power, tr("Автозапуск"), tr("С Windows"), &mut self.autostart) {
-            if let Err(e) = window::set_autostart(self.autostart) {
-                self.note = Some(trf("Автозапуск не изменился: {}", &[&e]));
-                self.autostart = window::autostart();
-            }
-        }
-        w::tile(ui, m, &pal, b, Icon::Tray, tr("В трей"), tr("При закрытии"), &mut self.cfg.close_to_tray);
-        let half = area(520.0, 584.0);
-        let (a, b) = (half.with_max_x(772.0), half.with_min_x(780.0));
-        let mut on = self.cfg.touch_mouse;
-        let about = if on { trf("Курсор {}%", &[&self.cfg.touch_speed]) } else { tr("Выключен").into() };
-        if w::tile(ui, m, &pal, a, Icon::Mouse, tr("Тачпад"), &about, &mut on) {
-            self.panel = Some(Panel::Touch);
-        }
-        if w::pill(ui, m, b, tr("Сбросить всё"), c(pal.sec_box), c(pal.on_sec_box), 32.0, 32.0).clicked() {
-            let (dark, lang, model) = (self.cfg.dark, self.cfg.lang, self.cfg.model);
-            let hide_pad = self.cfg.hide_pad;
-            self.cfg = Config { dark, lang, model, hide_pad, ..Config::default() };
-            self.turns += 1;
-        }
-    }
-
     /// Выбор кнопки Xbox: сетка над кнопкой выбора.
     fn target_menu(&mut self, ctx: &Context) {
         let k = self.motion.on("menu", self.choosing, COLOR);
@@ -1226,40 +689,6 @@ impl App {
                 if w::pill(ui, &mut self.motion, cell, text, c(fill), c(ink), q, q).clicked() {
                     self.cfg.set_target(self.selected, t);
                     self.choosing = false;
-                }
-            }
-        });
-    }
-
-    /// Выбор языка под значком в заголовке.
-    fn lang_menu(&mut self, ctx: &Context) {
-        let k = self.motion.on("languages", self.choosing_lang, COLOR);
-        if !self.choosing_lang {
-            return;
-        }
-        let pal = self.pal;
-        let top = LANG + vec2(-74.0, 22.0 - 10.0 * (1.0 - k));
-        let rect = Rect::from_min_size(top, vec2(148.0, 136.0));
-        let area = Area::new(Id::new("languages")).order(Order::Foreground).fixed_pos(Pos2::ZERO);
-        area.show(ctx, |ui| {
-            let (_, back) = ui.allocate_exact_size(SIZE, Sense::click());
-            if back.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.choosing_lang = false;
-            }
-            ui.set_opacity(k);
-            ui.interact(rect, ui.id().with("menu"), Sense::click());
-            let shadow = epaint::Shadow { offset: [0, 6], blur: 28, spread: 0, color: Color32::from_black_alpha(110) };
-            ui.painter().add(shadow.as_shape(rect, 24.0));
-            ui.painter().rect_filled(rect, 24.0, c(pal.menu));
-            for (i, (l, name)) in Lang::ALL.into_iter().enumerate() {
-                let cell = Rect::from_min_size(rect.min + vec2(10.0, 10.0 + 40.0 * i as f32), vec2(128.0, 36.0));
-                let on = l == lang::get();
-                let (fill, ink) = if on { (pal.pri, pal.on_pri) } else { (pal.sec_box, pal.on_sec_box) };
-                let q = if on { 18.0 } else { 10.0 };
-                if w::pill(ui, &mut self.motion, cell, name, c(fill), c(ink), q, q).clicked() {
-                    self.cfg.lang = Some(l);
-                    self.cfg.apply_lang();
-                    self.choosing_lang = false;
                 }
             }
         });

@@ -111,7 +111,6 @@ pub fn morph<'a>(a: &'a [f32], b: &'a [f32], t: f32, scale: f32) -> impl Iterato
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
     Sun,
-    Moon,
     Minimize,
     Close,
     Refresh,
@@ -124,9 +123,12 @@ pub enum Icon {
     Tray,
     Mouse,
     Tap,
-    Globe,
     Hidden,
     Bell,
+    Gear,
+    Pad,
+    /// Стрелка вправо; повёрнутая на пол-оборота — назад.
+    Next,
 }
 
 /// Значок на сетке 24×24.
@@ -155,12 +157,6 @@ pub fn icon(p: &Painter, at: Pos2, size: f32, width: f32, color: Color32, which:
                 let (s, c) = (i as f32 * TAU / 8.0).sin_cos();
                 line(&[(12.0 + 8.0 * c, 12.0 + 8.0 * s), (12.0 + 10.5 * c, 12.0 + 10.5 * s)]);
             }
-        }
-        Icon::Moon => {
-            let mut v = arc(12.0, 12.0, 8.5, 17.0, 253.0);
-            v.extend(arc(16.2, 7.8, 6.8, 214.0, 56.0));
-            v.push(v[0]);
-            line(&v);
         }
         Icon::Minimize => line(&[(6.5, 12.0), (17.5, 12.0)]),
         Icon::Close => {
@@ -203,16 +199,6 @@ pub fn icon(p: &Painter, at: Pos2, size: f32, width: f32, color: Color32, which:
             line(&arc(12.0, 12.0, 8.5, -60.0, 60.0));
             line(&arc(12.0, 12.0, 8.5, 120.0, 240.0));
         }
-        Icon::Globe => {
-            line(&arc(12.0, 12.0, 8.5, 0.0, 360.0));
-            line(&[(3.5, 12.0), (20.5, 12.0)]);
-            line(
-                &arc(12.0, 12.0, 8.5, 0.0, 360.0)
-                    .iter()
-                    .map(|&(x, y)| (12.0 + (x - 12.0) * 0.45, y))
-                    .collect::<Vec<_>>(),
-            );
-        }
         Icon::Hidden => {
             // Перечёркнутый глаз.
             let mut v = arc(12.0, 18.0, 11.0, 215.0, 325.0);
@@ -229,6 +215,25 @@ pub fn icon(p: &Painter, at: Pos2, size: f32, width: f32, color: Color32, which:
             line(&v);
             line(&arc(12.0, 18.5, 2.4, 25.0, 155.0));
         }
+        Icon::Gear => {
+            let teeth = (0..=96).map(|i| {
+                let t = i as f32 * TAU / 96.0;
+                let r = 8.3 + 1.7 * ((t * 8.0).cos() * 3.0).clamp(-1.0, 1.0);
+                (12.0 + r * t.cos(), 12.0 + r * t.sin())
+            });
+            line(&teeth.collect::<Vec<_>>());
+            line(&arc(12.0, 12.0, 3.2, 0.0, 360.0));
+        }
+        Icon::Pad => {
+            let mut v = arc(7.5, 11.0, 5.0, 180.0, 270.0);
+            v.extend(arc(16.5, 11.0, 5.0, 270.0, 360.0));
+            v.extend([(22.0, 16.5), (19.5, 18.5), (15.5, 14.5), (8.5, 14.5), (4.5, 18.5), (2.0, 16.5), (2.5, 11.0)]);
+            line(&v);
+            line(&[(6.0, 10.5), (10.0, 10.5)]);
+            line(&[(8.0, 8.5), (8.0, 12.5)]);
+            line(&arc(16.0, 10.5, 1.0, 0.0, 360.0));
+        }
+        Icon::Next => line(&[(9.0, 5.5), (15.5, 12.0), (9.0, 18.5)]),
         Icon::Tray => {
             line(&[(12.0, 3.0), (12.0, 13.0)]);
             line(&[(8.0, 9.5), (12.0, 13.5), (16.0, 9.5)]);

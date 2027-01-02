@@ -119,8 +119,6 @@ const TEXT: &[[&str; 3]] = &[
     ["Последняя версия", "Остання версія", "Up to date"],
     ["Обновляется через winget", "Оновлюється через winget", "Updated through winget"],
     ["Не удалось проверить", "Не вдалося перевірити", "Could not check"],
-    ["Светлая тема", "Світла тема", "Light theme"],
-    ["Тёмная тема", "Темна тема", "Dark theme"],
     ["Свернуть", "Згорнути", "Minimize"],
     ["Закрыть", "Закрити", "Close"],
     ["Вышла версия {}", "Вийшла версія {}", "Version {} is out"],
@@ -227,6 +225,22 @@ const TEXT: &[[&str; 3]] = &[
     ["то же самое", "те саме", "same as above"],
     ["Коснуться двумя", "Торкнутися двома", "Tap with two fingers"],
     ["выключено", "вимкнено", "off"],
+    // Настройки
+    ["Настройки", "Налаштування", "Settings"],
+    ["Назад", "Назад", "Back"],
+    ["Вибрация и стики", "Вібрація і стіки", "Rumble and sticks"],
+    ["Программа", "Програма", "App"],
+    ["{}%, мёртвая зона {}%", "{}%, мертва зона {}%", "{}%, dead zone {}%"],
+    ["Курсор {}%, прокрутка {}%", "Курсор {}%, скрол {}%", "Cursor {}%, scroll {}%"],
+    ["Не установлены", "Не встановлено", "Not installed"],
+    ["Язык, тема, автозапуск", "Мова, тема, автозапуск", "Language, theme, startup"],
+    ["Если стик сам уводит в сторону, увеличьте мёртвую зону.", "Якщо стік сам веде вбік, збільште мертву зону.", "If a stick drifts on its own, increase the dead zone."],
+    ["Подключите геймпад, и здесь появятся сведения о нём.", "Підключіть геймпад, і тут з’являться відомості про нього.", "Connect a gamepad to see its details here."],
+    ["Тема", "Тема", "Theme"],
+    ["Как в Windows", "Як у Windows", "Same as Windows"],
+    ["Светлая", "Світла", "Light"],
+    ["Тёмная", "Темна", "Dark"],
+    ["Вернёт все разделы и кнопки к начальным. Язык, тема и автозапуск останутся.", "Поверне всі розділи й кнопки до початкових. Мова, тема та автозапуск залишаться.", "Restores every section and button. Language, theme and startup stay."],
     // Трей
     ["Открыть", "Відкрити", "Open"],
     ["Выход", "Вихід", "Exit"],
@@ -286,8 +300,9 @@ const TEXT: &[[&str; 3]] = &[
 mod tests {
     use super::*;
 
-    const SOURCES: [&str; 13] = [
+    const SOURCES: [&str; 14] = [
         include_str!("ui.rs"),
+        include_str!("ui/settings.rs"),
         include_str!("toast.rs"),
         include_str!("tray.rs"),
         include_str!("main.rs"),
@@ -316,7 +331,7 @@ mod tests {
         for (i, code) in SOURCES.into_iter().enumerate() {
             for (line, s) in literals(code) {
                 // В окне и трее видна каждая надпись, в остальных файлах только то, что передано в tr.
-                let shown = i < 3 || line.contains("tr(") || line.contains("trf(");
+                let shown = i < 4 || line.contains("tr(") || line.contains("trf(");
                 if shown && russian(s) && !line.contains(".expect(") {
                     assert!(find(s, Lang::En).is_some(), "нет перевода: {s}");
                     seen += 1;
