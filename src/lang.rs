@@ -383,6 +383,17 @@ const TEXT: &[[&str; 3]] = &[
     ["Открыть Bluetooth в Windows", "Відкрити Bluetooth у Windows", "Open Bluetooth in Windows"],
     ["Беречь заряд", "Берегти заряд", "Save battery"],
     ["Выключать геймпад, если его не трогают 10 минут", "Вимикати геймпад, якщо його не чіпають 10 хвилин", "Turn the gamepad off after 10 idle minutes"],
+    // Питомец
+    ["Стик", "Стік", "Sticky"],
+    ["Погладить", "Погладити", "Pet"],
+    ["Спит. Нажмите PS, и он проснётся", "Спить. Натисніть PS, і він прокинеться", "Asleep. Press PS to wake him up"],
+    ["Задремал, пока геймпад лежит", "Задрімав, поки геймпад лежить", "Dozed off while the gamepad rests"],
+    ["Ждёт, когда начнём играть", "Чекає, коли почнемо грати", "Waiting for us to play"],
+    ["Ура, играем!", "Ура, граємо!", "Yay, we are playing!"],
+    ["Ого, вот это трясёт!", "Ого, оце трясе!", "Whoa, what a rumble!"],
+    ["Совсем без сил, поставьте геймпад на зарядку", "Зовсім без сил, поставте геймпад на зарядку", "Worn out, put the gamepad on charge"],
+    ["Подкрепляется, пока геймпад заряжается", "Підкріплюється, поки геймпад заряджається", "Having a snack while the gamepad charges"],
+    ["Мур! Ему нравится", "Мур! Йому подобається", "Purr! He likes it"],
     // Драйверы
     ["Драйверы", "Драйвери", "Drivers"],
     ["Установить", "Встановити", "Install"],
@@ -419,7 +430,7 @@ const TEXT: &[[&str; 3]] = &[
 mod tests {
     use super::*;
 
-    const SOURCES: [&str; 21] = [
+    const SOURCES: [&str; 22] = [
         include_str!("ui.rs"),
         include_str!("ui/settings.rs"),
         include_str!("ui/games.rs"),
@@ -427,6 +438,7 @@ mod tests {
         include_str!("ui/sticks.rs"),
         include_str!("ui/files.rs"),
         include_str!("ui/link.rs"),
+        include_str!("ui/pet.rs"),
         include_str!("ui/wizard.rs"),
         include_str!("toast.rs"),
         include_str!("tray.rs"),
@@ -457,7 +469,7 @@ mod tests {
         for (i, code) in SOURCES.into_iter().enumerate() {
             for (line, s) in literals(code) {
                 // В окне и трее видна каждая надпись, в остальных файлах только то, что передано в tr.
-                let shown = i < 10 || line.contains("tr(") || line.contains("trf(");
+                let shown = i < 11 || line.contains("tr(") || line.contains("trf(");
                 if shown && russian(s) && !line.contains(".expect(") {
                     assert!(find(s, Lang::En).is_some(), "нет перевода: {s}");
                     seen += 1;

@@ -4,6 +4,7 @@ mod check;
 mod files;
 mod games;
 mod link;
+mod pet;
 mod settings;
 mod sticks;
 mod wizard;
@@ -117,6 +118,10 @@ pub struct App {
     cfg: Config,
     profiles: games::Profiles,
     check: check::Check,
+    pet: pet::Pet,
+    /// Когда открылся главный экран и открыт ли он сейчас.
+    shown: Instant,
+    home: bool,
     /// Выбранный файл настроек.
     files: files::Files,
     /// Страница помощника первого запуска.
@@ -177,6 +182,9 @@ impl App {
             cfg,
             profiles: Default::default(),
             check: Default::default(),
+            pet: Default::default(),
+            shown: Instant::now(),
+            home: false,
             files: Default::default(),
             wizard,
             unsaved: false,
@@ -330,10 +338,17 @@ impl eframe::App for App {
             } else if let Some(page) = self.page {
                 self.settings(ui, &status, page);
             } else {
+                if !self.home {
+                    // Плитки появляются заново, одна за другой.
+                    self.shown = Instant::now();
+                }
                 self.stage(ui, &status);
                 self.battery(ui, &status);
-                self.sections(ui, &status);
+                let bottom = self.sections(ui, &status);
+                let pet = Rect::from_min_max(pos2(608.0, bottom + 8.0), pos2(944.0, 584.0));
+                self.pet(ui, pet, &status);
             }
+            self.home = self.page.is_none() && self.wizard.is_none();
         });
         self.finish_file();
         if self.page.is_none() && self.wizard.is_none() {

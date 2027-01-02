@@ -281,6 +281,10 @@ fn length() -> f64 {
 pub fn clicks(time: f64, raw: &mut eframe::egui::RawInput) {
     use eframe::egui::{pos2, Event, Modifiers, PointerButton};
     static STEP: AtomicUsize = AtomicUsize::new(0);
+    // `hover=x,y` наводит курсор; с `pace=9` нажатие держится всю запись.
+    if let Some((x, y)) = get("hover").as_deref().and_then(|v| v.split_once(',')).filter(|_| time > 0.8) {
+        raw.events.push(Event::PointerMoved(pos2(x.parse().unwrap(), y.parse().unwrap())));
+    }
     let step = STEP.load(Relaxed); // чётный шаг нажимает, нечётный отпускает
     let list = points();
     if time < 0.8 + step as f64 * pace() / 2.0 || step >= list.len() * 2 {

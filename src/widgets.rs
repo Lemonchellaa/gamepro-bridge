@@ -77,6 +77,11 @@ impl Motion {
         s.x
     }
 
+    /// Ставит деталь в заданное положение, дальше она пойдёт оттуда.
+    pub fn put(&mut self, id: impl std::hash::Hash, x: f32) {
+        self.springs.insert(Id::new(id), Spring::at(x));
+    }
+
     pub fn on(&mut self, id: impl std::hash::Hash, on: bool, kind: Kind) -> f32 {
         self.to(id, on as u8 as f32, kind)
     }
@@ -84,13 +89,18 @@ impl Motion {
 
 /// Заливка фигуры, все точки которой видны из центра, со сглаженным краем.
 pub fn blob(p: &Painter, at: Pos2, radii: impl Iterator<Item = f32>, turn: f32, fill: Color32) {
+    blob_in(p, at, radii, turn, Vec2::splat(1.0), fill);
+}
+
+/// То же, сплющенное или вытянутое в `scale` раз.
+pub fn blob_in(p: &Painter, at: Pos2, radii: impl Iterator<Item = f32>, turn: f32, scale: Vec2, fill: Color32) {
     let half = 0.5 / p.ctx().pixels_per_point();
     let mut m = Mesh::default();
     m.colored_vertex(at, fill);
     for (i, r) in radii.enumerate() {
         for (r, color) in [(r - half, fill), (r + half, Color32::TRANSPARENT)] {
             let (x, y) = shapes::point(i, N, r.max(0.0), turn);
-            m.colored_vertex(at + vec2(x, y), color);
+            m.colored_vertex(at + vec2(x, y) * scale, color);
         }
     }
     let n = (m.vertices.len() as u32 - 1) / 2;

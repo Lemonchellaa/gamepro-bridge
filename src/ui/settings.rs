@@ -64,7 +64,8 @@ impl App {
     }
 
     /// Разделы настроек на главном экране плиткой в два столбца; что выбрано сейчас — в подсказке.
-    pub(super) fn sections(&mut self, ui: &mut Ui, st: &Status) {
+    /// Возвращает низ карточки.
+    pub(super) fn sections(&mut self, ui: &mut Ui, st: &Status) -> f32 {
         let pal = self.pal;
         let cell = vec2(155.0, 44.0);
         let rows = Section::ALL.len().div_ceil(2) as f32;
@@ -72,22 +73,77 @@ impl App {
         ui.painter().rect_filled(card, 28.0, self.card());
         let title = card.min + vec2(20.0, 24.0);
         ui.painter().text(title, Align2::LEFT_CENTER, tr("Настройки"), bold(16.0), c(pal.ink));
-        for (i, (section, icon, name)) in Section::ALL.into_iter().enumerate() {
-            let at = vec2((cell.x + 6.0) * (i % 2) as f32, (cell.y + 6.0) * (i / 2) as f32);
-            let rect = Rect::from_min_size(card.min + vec2(10.0, 44.0) + at, cell);
-            let (about, name) = (self.about(section, st), tr(name));
-            let label = w::info(&format!("{name}, {about}"));
-            let r = w::hit(ui, rect, ("section", i), label, 16.0).on_hover_text(about);
-            let ink = c(pal.on_sec_box);
-            let p = ui.painter();
-            p.rect_filled(rect, 16.0, w::state(&mut self.motion, &r, c(pal.sec_box), ink));
-            let y = rect.center().y;
-            w::icon(p, pos2(rect.left() + 18.0, y), 18.0, 1.8, ink, icon, 0.0);
-            p.text(pos2(rect.left() + 33.0, y), Align2::LEFT_CENTER, name, bold(13.8), ink);
-            if r.clicked() {
-                self.open(section);
+        let since = self.shown.elapsed().as_secs_f32();
+        for (n, pair) in Section::ALL.chunks(2).enumerate() {
+            let row = Rect::from_min_size(
+                card.min + vec2(10.0, 44.0 + (cell.y + 6.0) * n as f32),
+                vec2(cell.x * 2.0 + 6.0, cell.y),
+            );
+            // Область нажатия стоит на месте, двигается только рисунок.
+            let hits: Vec<Response> = pair
+                .iter()
+                .enumerate()
+                .map(|(k, (section, _, name))| {
+                    let at = row.min + vec2((cell.x + 6.0) * k as f32, 0.0);
+                    let about = self.about(*section, st);
+                    let label = w::info(&format!("{}, {about}", tr(name)));
+                    w::hit(ui, Rect::from_min_size(at, cell), ("section", n * 2 + k), label, 16.0).on_hover_text(about)
+                })
+                .collect();
+            if !self.home && self.motion.enabled {
+                hits.iter().for_each(|r| self.motion.put((r.id, "born"), 0.0));
+            }
+            // Нажатая плитка раздаётся вширь и теснит соседку.
+            let m = &mut self.motion;
+            let press: Vec<f32> =
+                hits.iter().map(|r| m.on((r.id, "press"), r.is_pointer_button_down_on(), FAST)).collect();
+            let weight = |k: usize| 1.0 + 0.09 * press[k];
+            let split = row.left() + cell.x * 2.0 * weight(0) / (weight(0) + weight(1));
+            let rects = [row.with_max_x(split), row.with_min_x(split + 6.0)];
+            for (k, ((section, icon, name), r)) in pair.iter().zip(&hits).enumerate() {
+                self.section_tile(ui, rects[k], press[k], since - 0.03 * (n * 2 + k) as f32, *icon, tr(name), r);
+                if r.clicked() {
+                    self.open(*section);
+                }
             }
         }
+        card.bottom()
+    }
+
+    /// Плитка раздела. `since` — сколько секунд назад ей пора было появиться.
+    #[allow(clippy::too_many_arguments)]
+    fn section_tile(&mut self, ui: &Ui, rect: Rect, press: f32, since: f32, icon: Icon, name: &str, r: &Response) {
+        let pal = self.pal;
+        let m = &mut self.motion;
+        m.moving |= m.enabled && since < 0.0;
+        let born = m.on((r.id, "born"), since >= 0.0 || !m.enabled, FAST).max(0.0);
+        let show = born.min(1.0);
+        let over = m.on((r.id, "over"), r.hovered() || r.has_focus(), FAST);
+        let ink = c(pal.on_sec_box);
+        let fill = w::state(m, r, c(pal.sec_box), ink).gamma_multiply(show);
+        let rect = Rect::from_center_size(rect.center(), rect.size() * (0.6 + 0.4 * born));
+        // Под курсором плитка круглеет, под пальцем становится угловатой.
+        let corner = lerp(lerp(16.0..=22.0, over)..=9.0, press).clamp(0.0, 22.0);
+        let p = ui.painter().with_clip_rect(rect.expand(2.0));
+        p.rect_filled(rect, corner, fill);
+        let at = pos2(rect.left() + 18.0, rect.center().y);
+        // За значком вырастает печенька и поворачивается вместе с ним.
+        let turn = over * 0.9 + press * 0.6;
+        if over > 0.01 {
+            let radii = self.shapes.dot_on.iter().map(|q| q * 0.64 * over);
+            w::blob(&p, at, radii, turn, mix(c(pal.sec_box), c(pal.pri), over).gamma_multiply(show));
+        }
+        // Круглые значки крутятся, остальные только качаются.
+        let swing = match icon {
+            Icon::Sun | Icon::Gear | Icon::Gyro => turn * 1.75,
+            _ => -0.22 * over * (1.0 - press),
+        };
+        let sign = mix(ink, c(pal.on_pri), over).gamma_multiply(show);
+        w::icon(&p, at, 18.0 * (1.0 - 0.06 * over), 1.8, sign, icon, swing);
+        let text = pos2(rect.left() + 33.0 + 1.5 * over, rect.center().y);
+        // Самому длинному названию нужен запас, когда соседка теснит плитку.
+        let size = if name.chars().count() > 16 { 12.8 } else { 13.8 };
+        p.text(text, Align2::LEFT_CENTER, name, bold(size), ink.gamma_multiply(show));
     }
 
     /// Что выбрано в разделе, одной строкой.
